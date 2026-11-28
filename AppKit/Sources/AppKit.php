@@ -984,7 +984,6 @@ class NSButton extends NSControl
 	public function setState($value) { $this->cell()->setState($value); }
 	public function isSelected() { return $this->cell()->isSelected(); }
 	public function setSelected($value) { $this->cell()->setSelected($value); }
-	public function bjectValue($val) { return $this->cell->()->objectValue(); }
 	public function objectValue() { return $this->cell()->objectValue(); }
 	public function setObjectValue($val) { $this->cell->()->setObjectValue($val); }
 	public function setButtonType($buttonType) { $this->cell()->setButtonType($buttonType); }
