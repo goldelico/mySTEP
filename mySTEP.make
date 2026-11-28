@@ -1828,6 +1828,6 @@ endif	# ($(TRIPLE),php)
 	# RESOURCES: $(RESOURCES)
 	# HEADERS: $(HEADERSRC)
 	# INFOPLISTS: $(INFOPLISTS)
-	@echo prerequisited for "$(EXEC)" created
+	@echo prerequisites for "$(EXEC)" created
 
 # EOF
