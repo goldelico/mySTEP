@@ -63,7 +63,7 @@
 
 - (oneway void) release
 {
-	if (NSDecrementExtraRefCountWasZero(self) == 0)				// if ref count becomes zero (was 1)
+	if (NSDecrementExtraRefCountWasZero(self))				// if ref count becomes zero (was 1)
 		[self dealloc];
 }
 

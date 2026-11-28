@@ -48,7 +48,34 @@
 @end
 
 
+// NSDistantObject inherits the memory management of NSProxy.
+static unsigned proxyDeallocCount;
+
+@interface RetainCountTestProxy : NSProxy
+@end
+
+@implementation RetainCountTestProxy
+- (void) dealloc
+{
+	proxyDeallocCount++;
+	[super dealloc];
+}
+@end
+
 @implementation NSDistantObjectTest
+
+- (void) testProxyRetainRelease
+{
+	RetainCountTestProxy *proxy = [RetainCountTestProxy alloc];
+	proxyDeallocCount = 0;
+	[proxy retain];
+	[proxy release];
+	XCTAssertEqual(proxyDeallocCount, 0U, @"proxy still has one reference");
+	if (proxyDeallocCount != 0)
+		return; // do not send a message to a prematurely deallocated proxy
+	[proxy release];
+	XCTAssertEqual(proxyDeallocCount, 1U, @"last release deallocates proxy");
+}
 
 #if 0	// FIXME: this modifies the encoding of NSPortCoder if this test is called before NSPortCoderTest...
 
