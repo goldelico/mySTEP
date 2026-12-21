@@ -25,6 +25,8 @@ extern void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv);
 
 // Class variables
 static BOOL __hasEverBeenMultiThreaded = NO;
+static BOOL hasRegisteredThread = NO;
+static pthread_mutex_t threadStatusLock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef enum _NSThreadPriority
 {
@@ -90,6 +92,32 @@ static struct thread_state *getThreadState(void)
 	return pthread_getspecific(threadKey);
 }
 
+// A second registration or an explicit launch makes the transition
+// permanent. No runtime or Foundation callbacks while holding the lock.
+static void noteThreadActivity(BOOL launching)
+{
+	BOOL notify;
+	pthread_mutex_lock(&threadStatusLock);
+	notify = !__hasEverBeenMultiThreaded && (launching || hasRegisteredThread);
+	if(notify)
+		__hasEverBeenMultiThreaded = YES;
+	if(!launching)
+		hasRegisteredThread = YES;
+	pthread_mutex_unlock(&threadStatusLock);
+
+	if(notify)
+		{
+		NSAutoreleasePool *pool = nil;
+		struct thread_state *state = getThreadState();
+		// Native callers may register before creating their first pool.
+		if(!state->thread->_autorelease_vars.current_pool)
+			pool = [NSAutoreleasePool new];
+		[[NSNotificationCenter defaultCenter]
+			postNotificationName:NSWillBecomeMultiThreadedNotification object:nil];
+		[pool release];
+		}
+}
+
 static struct thread_state *registerThread(NSThread *thread)
 {
 	struct thread_state *state = calloc(1, sizeof(*state));
@@ -97,6 +125,7 @@ static struct thread_state *registerThread(NSThread *thread)
 		abort();
 	state->thread = thread;
 	setThreadState(state);
+	noteThreadActivity(NO);
 	return state;
 }
 
@@ -111,7 +140,15 @@ NSThread *__NSCurrentThread(void)
 @implementation NSThread
 
 + (NSThread *) currentThread		{ return __NSCurrentThread(); }
-+ (BOOL) isMultiThreaded			{ return __hasEverBeenMultiThreaded; }
++ (BOOL) isMultiThreaded
+{
+	BOOL result;
+	__NSCurrentThread(); // also adopt callers from native threads
+	pthread_mutex_lock(&threadStatusLock);
+	result = __hasEverBeenMultiThreaded;
+	pthread_mutex_unlock(&threadStatusLock);
+	return result;
+}
 
 - (void) _gsThreadDetach:(id)anArgument
 {
@@ -150,13 +187,9 @@ NSThread *__NSCurrentThread(void)
 	t->_target = [aTarget retain];
 	anArgument = [anArgument retain];
 	t->_selector = aSelector;
-										// Post note if this is first thread
-	if (!__hasEverBeenMultiThreaded)	// Won't work properly if threads are
-		{								// not all created by the objc runtime.
-		__hasEverBeenMultiThreaded = YES;
-
-		[[NSNotificationCenter defaultCenter] postNotificationName:NSWillBecomeMultiThreadedNotification object:nil];
-		}
+	// Mark the process before launching the new thread.
+	__NSCurrentThread();
+	noteThreadActivity(YES);
 
 	if (objc_thread_detach(@selector(_gsThreadDetach:), t, anArgument) == NULL)
 		{

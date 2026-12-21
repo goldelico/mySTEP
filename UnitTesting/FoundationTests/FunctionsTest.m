@@ -365,6 +365,7 @@ struct native_thread_test
 	NSThread *thread;
 	NSUInteger deallocations;
 	BOOL stable;
+	BOOL multiThreaded;
 	enum thread_exit_mode exitMode;
 };
 
@@ -404,6 +405,7 @@ static void *nativeThreadTest(void *arg)
 	// Creating a pool must work even before explicitly asking for NSThread.
 	test->thread = [[NSThread currentThread] retain];
 	test->stable = test->thread != nil;
+	test->multiThreaded = [NSThread isMultiThreaded];
 	child = [NSAutoreleasePool new];
 	obj = [NativeThreadTestObject new];
 	obj->test = test;
@@ -667,6 +669,146 @@ static void waitManagedThreadFlag(struct managed_thread_test *test, BOOL *flag)
 		[argument release];
 		[self verifyThreadTest:&test.native mainThread:mainThread pool:mainPool];
 		}
+}
+
+@end
+
+
+// Run the two transition tests in separate otest processes to exercise
+// both first-transition paths. If already multithreaded, expect no repeat.
+@interface ThreadStatusObserver : NSObject
+{
+@public
+	NSUInteger notifications;
+	BOOL flagWasSet;
+	NSThread *notificationThread;
+}
+- (void) becameMultiThreaded:(NSNotification *)notification;
+@end
+
+@implementation ThreadStatusObserver
+
+- (void) becameMultiThreaded:(NSNotification *)notification
+{
+	notifications++;
+	flagWasSet = [NSThread isMultiThreaded];
+	[notificationThread release];
+	notificationThread = [[NSThread currentThread] retain];
+}
+
+- (void) dealloc
+{
+	[notificationThread release];
+	[super dealloc];
+}
+
+@end
+
+struct thread_status_test
+{
+	BOOL flag;
+	NSThread *thread;
+};
+
+static void *readThreadStatus(void *arg)
+{
+	struct thread_status_test *test = arg;
+	// Do not create a pool or ask for currentThread before the status query.
+	test->flag = [NSThread isMultiThreaded];
+	test->thread = [[NSThread currentThread] retain];
+	return NULL;
+}
+
+@interface NativeThreadStatusTest : XCTestCase
+@end
+
+@implementation NativeThreadStatusTest
+
+- (void) testNativeThreadTransition
+{
+	BOOL initiallyMultiThreaded = [NSThread isMultiThreaded];
+	ThreadStatusObserver *observer = [ThreadStatusObserver new];
+	unsigned pass;
+	fprintf(stderr, "thread status initially %s\n",
+		initiallyMultiThreaded ? "YES" : "NO");
+	[[NSNotificationCenter defaultCenter] addObserver:observer
+		selector:@selector(becameMultiThreaded:)
+		name:NSWillBecomeMultiThreadedNotification object:nil];
+	for(pass=0; pass<2; pass++)
+		{
+		pthread_t thread;
+		struct thread_status_test test = { 0 };
+		int rc = pthread_create(&thread, NULL, readThreadStatus, &test);
+		XCTAssertEqual(rc, 0, @"pthread_create");
+		if(rc != 0)
+			break;
+		if(pthread_join(thread, NULL) != 0)
+			abort();
+		XCTAssertTrue(test.flag, @"native thread not detected");
+		XCTAssertTrue([NSThread isMultiThreaded], @"thread status was reset");
+		if(!initiallyMultiThreaded && pass == 0)
+			{
+			XCTAssertTrue(observer->flagWasSet, @"flag not set during notification");
+			XCTAssertTrue(observer->notificationThread == test.thread,
+				@"notification was not delivered on the registering thread");
+			}
+		XCTAssertEqual(observer->notifications,
+			(NSUInteger) (initiallyMultiThreaded ? 0 : 1), @"transition notification count");
+		[test.thread release];
+		}
+	[[NSNotificationCenter defaultCenter] removeObserver:observer];
+	[observer release];
+}
+
+@end
+
+@interface ManagedThreadStatusTest : XCTestCase
+@end
+
+@implementation ManagedThreadStatusTest
+
+- (void) testManagedThreadTransition
+{
+	BOOL initiallyMultiThreaded = [NSThread isMultiThreaded];
+	NSThread *mainThread = [NSThread currentThread];
+	ThreadStatusObserver *observer = [ThreadStatusObserver new];
+	unsigned pass;
+	fprintf(stderr, "thread status initially %s\n",
+		initiallyMultiThreaded ? "YES" : "NO");
+	[[NSNotificationCenter defaultCenter] addObserver:observer
+		selector:@selector(becameMultiThreaded:)
+		name:NSWillBecomeMultiThreadedNotification object:nil];
+	for(pass=0; pass<2; pass++)
+		{
+		struct managed_thread_test test = { 0 };
+		ManagedThreadTestTarget *target = [ManagedThreadTestTarget new];
+		if(pthread_key_create(&test.key, managedThreadFinished) != 0 ||
+			pthread_mutex_init(&test.lock, NULL) != 0 ||
+			pthread_cond_init(&test.condition, NULL) != 0)
+			abort();
+		target->test = &test;
+		[NSThread detachNewThreadSelector:@selector(run:) toTarget:target withObject:nil];
+		pthread_mutex_lock(&test.lock);
+		waitManagedThreadFlag(&test, &test.done);
+		pthread_mutex_unlock(&test.lock);
+		pthread_key_delete(test.key);
+		pthread_cond_destroy(&test.condition);
+		pthread_mutex_destroy(&test.lock);
+		XCTAssertTrue(test.native.multiThreaded, @"managed worker did not see flag");
+		XCTAssertTrue([NSThread isMultiThreaded], @"thread status was reset");
+		if(!initiallyMultiThreaded)
+			{
+			XCTAssertTrue(observer->flagWasSet, @"flag not set during notification");
+			XCTAssertTrue(observer->notificationThread == mainThread,
+				@"notification must be delivered on the launching thread");
+			}
+		XCTAssertEqual(observer->notifications,
+			(NSUInteger) (initiallyMultiThreaded ? 0 : 1), @"transition notification count");
+		[test.native.thread release];
+		[target release];
+		}
+	[[NSNotificationCenter defaultCenter] removeObserver:observer];
+	[observer release];
 }
 
 @end
