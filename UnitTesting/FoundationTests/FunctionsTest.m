@@ -70,6 +70,47 @@
 		@"allocation size must also include the header");
 }
 
+
+- (void) testCopyObject
+{
+	Class aClass = [AllocationTestObject class];
+	NSUInteger extra = 64;
+	NSUInteger i;
+	AllocationTestObject *obj = (AllocationTestObject *)
+		NSAllocateObject(aClass, extra, NSDefaultMallocZone());
+	AllocationTestObject *copy;
+	unsigned char *sourceBytes, *copyBytes;
+	XCTAssertNotNil(obj, @"allocation failed");
+	if(!obj)
+		return;
+	obj->value = 1.25;
+	sourceBytes = (unsigned char *) obj + class_getInstanceSize(aClass);
+	memset(sourceBytes, 0xa5, extra);
+	[obj retain];
+
+	copy = (AllocationTestObject *) NSCopyObject(obj, extra, NSDefaultMallocZone());
+	XCTAssertNotNil(copy, @"copy failed");
+	if(copy)
+		{
+		XCTAssertTrue(copy != obj, @"copy must be a separate object");
+		XCTAssertTrue(object_getClass(copy) == aClass, @"wrong class");
+		XCTAssertEqual(copy->value, obj->value, @"ivar not copied");
+		XCTAssertEqual([obj retainCount], (NSUInteger) 2, @"source retain count");
+		XCTAssertEqual([copy retainCount], (NSUInteger) 1, @"copy retain count");
+		copyBytes = (unsigned char *) copy + class_getInstanceSize(aClass);
+		for(i=0; i<extra; i++)
+			XCTAssertEqual(copyBytes[i], (unsigned char) 0, @"extra storage not zeroed");
+		memset(copyBytes, 0x5a, extra);
+		for(i=0; i<extra; i++)
+			XCTAssertEqual(sourceBytes[i], (unsigned char) 0xa5, @"source extra storage modified");
+		[copy release];
+		}
+	XCTAssertTrue(NSCopyObject(obj, (NSUInteger) -1, NSDefaultMallocZone()) == nil,
+		@"copy allocation overflow");
+	[obj release];
+	[obj release];
+}
+
 @end
 #endif
 

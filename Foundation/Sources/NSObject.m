@@ -123,17 +123,14 @@ void NSDeallocateObject(NSObject *anObject)
 
 NSObject *NSCopyObject(NSObject *obj, NSUInteger extraBytes, NSZone *zone)
 {
-	id newobject=nil;
-	NSUInteger size = sizeof(_object_layout) + class_getInstanceSize(object_getClass((id)obj)) /* + extra */;
-	if ((newobject = NSZoneMalloc(zone, size)) != nil)
-		{
-		newobject = (id)&((_object_layout)newobject)[1];
-#if 0
-		fprintf(stderr, "NSCopyObject: %p [%s copyObject:%lu]\n", newobject, class_getName(object_getClass((id)obj)), size);
-#endif
-		object_setClass(newobject, object_getClass((id)obj));	// same as original
-		memcpy(newobject, obj, size);
-		}
+	Class aClass;
+	id newobject;
+	if (!obj)
+		return nil;
+	aClass = object_getClass((id)obj);
+	newobject = NSAllocateObject(aClass, extraBytes, zone);
+	if (newobject != nil)
+		memcpy(newobject, obj, class_getInstanceSize(aClass));
 	return newobject;
 }
 
