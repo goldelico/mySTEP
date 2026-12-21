@@ -19,6 +19,8 @@
 
 #include <unistd.h>
 
+extern void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv);
+
 // Class variables
 static BOOL __hasEverBeenMultiThreaded = NO;
 
@@ -108,6 +110,7 @@ typedef enum _NSThreadPriority
 	_autorelease_vars.thread_in_dealloc = YES;
 	while((_autorelease_vars.current_pool))
 		[_autorelease_vars.current_pool release];
+	__NSFreeAutoreleasePoolCache(&_autorelease_vars);
 	[_dictionary release];
 	[super dealloc];
 }

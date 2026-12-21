@@ -315,6 +315,45 @@ static NSUInteger poolDrainDeallocCount;
 		}
 }
 
+
+- (void) testThreadWithOnlyCachedPools
+{
+	NSThread *thread = [NSThread new];
+	NSThread *current = [NSThread currentThread];
+	struct autorelease_thread_vars *from = &current->_autorelease_vars;
+	struct autorelease_thread_vars *to = &thread->_autorelease_vars;
+	NSAutoreleasePool *pool = [NSAutoreleasePool new];
+	NSUInteger count, before, after, i;
+
+	// Fill more than one array before returning the pool to the cache.
+	for(i=0; i<40; i++)
+		[[NSObject new] autorelease];
+	[pool release];
+
+	// Model an exiting thread that has already closed all its pools.
+	// Transfer only inactive pools, leaving the active stack untouched.
+	count = from->pool_cache_count;
+	to->pool_cache = from->pool_cache;
+	to->pool_cache_count = count;
+	to->pool_cache_size = from->pool_cache_size;
+	from->pool_cache = NULL;
+	from->pool_cache_count = 0;
+	from->pool_cache_size = 0;
+
+	before = __NSAllocatedObjects;
+	[thread release];
+	after = __NSAllocatedObjects;
+
+	XCTAssertTrue(count > 0, @"expected at least one cached pool");
+	XCTAssertEqual(before - after, count + 1,
+		@"thread and all cached pool objects must be freed");
+
+	// The current thread must still be able to create and cache pools.
+	pool = [NSAutoreleasePool new];
+	[pool release];
+	XCTAssertTrue(from->pool_cache_count > 0, @"cache did not recover");
+}
+
 @end
 
 #endif

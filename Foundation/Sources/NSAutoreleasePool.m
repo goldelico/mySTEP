@@ -95,6 +95,31 @@ static inline NSAutoreleasePool *pop_pool_from_cache(struct autorelease_thread_v
 	return tv->pool_cache[--(tv->pool_cache_count)];
 }
 
+// Free the raw storage of an inactive or drained pool.
+static void free_pool_arrays(NSAutoreleasePool *pool)
+{
+	struct autorelease_array_list *released, *next;
+	for(released = pool->_released_head; released; released=next)
+		{
+		next = released->next;
+		objc_free(released);
+		}
+}
+
+// Also called when a thread exits with no active pools left.
+void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv)
+{
+	while(tv->pool_cache_count)
+		{
+		NSAutoreleasePool *pool = pop_pool_from_cache(tv);
+		free_pool_arrays(pool);
+		NSDeallocateObject(pool);
+		}
+	OBJC_FREE(tv->pool_cache);
+	tv->pool_cache = NULL;
+	tv->pool_cache_size = 0;
+}
+
 @implementation NSAutoreleasePool
 
 + (void) initialize
@@ -355,7 +380,6 @@ static void drain(NSAutoreleasePool *self)
 {
 	struct autorelease_thread_vars *tv;
 	NSAutoreleasePool **cp;
-	struct autorelease_array_list *released;
 #if 0
 	fprintf(stderr, "ARP %p: -dealloc retainCount=%lu\n", self, (unsigned long)NSGetExtraRefCount(self));
 #endif
@@ -367,26 +391,9 @@ static void drain(NSAutoreleasePool *self)
 		(*cp)->_child = nil;
 	if(!__enableCache || tv->thread_in_dealloc)
 		{ // cleanup if cache disabled or thread in dealloc
-			struct autorelease_array_list *next;
-			for(released = _released_head; released; released=next)
-				{ // release array container chain
-					next = released->next;
-					objc_free(released);
-				}
-			// NO!?			_released_head=NULL;	// will dealloc anyways
-			if(!(_parent))
-				{ // if no parent we are top pool
-					while(tv->pool_cache_count)
-						{ // release inactive pools in the pools stack cache
-							NSAutoreleasePool *pool = pop_pool_from_cache(tv);
-							NSDeallocateObject(pool);	// ignore retainCount
-						}
-					if (tv->pool_cache)
-						{
-						OBJC_FREE(tv->pool_cache);
-						tv->pool_cache=NULL;
-						}
-				}
+			free_pool_arrays(self);
+			if(!_parent)
+				__NSFreeAutoreleasePoolCache(tv);
 			[super dealloc];
 		}
 	else
