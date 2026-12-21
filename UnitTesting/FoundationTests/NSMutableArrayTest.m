@@ -88,3 +88,61 @@
 }
 
 @end
+
+#ifdef __mySTEP__
+
+@interface ArrayAllocationTest : XCTestCase
+@end
+
+@implementation ArrayAllocationTest
+
+- (void) testCapacityOverflow
+{
+	// On the old implementation this count wraps to one pointer's bytes.
+	NSUInteger oversized = (NSUInteger) -1 / sizeof(id) + 2;
+	id none = nil;
+	XCTAssertThrowsSpecificNamed([NSMutableArray arrayWithCapacity:oversized],
+		NSException, NSMallocException, @"capacity multiplication must not wrap");
+	// A nil first element avoids reading beyond the test buffer even
+	// on the old implementation; the size must be rejected first.
+	XCTAssertThrowsSpecificNamed([NSArray arrayWithObjects:&none count:oversized],
+		NSException, NSMallocException, @"immutable array size must be checked first");
+	XCTAssertThrowsSpecificNamed([NSMutableArray arrayWithObjects:&none count:oversized],
+		NSException, NSMallocException, @"mutable array size must be checked first");
+}
+
+- (void) testPartialInitialization
+{
+	NSObject *object = [NSObject new];
+	id objects[2] = { object, nil };
+	NSUInteger before = [object retainCount];
+	XCTAssertThrowsSpecificNamed([NSArray arrayWithObjects:objects count:2],
+		NSException, NSInvalidArgumentException, @"nil element");
+	XCTAssertEqual([object retainCount], before, @"immutable array leaked an element");
+	XCTAssertThrowsSpecificNamed([NSMutableArray arrayWithObjects:objects count:2],
+		NSException, NSInvalidArgumentException, @"nil element");
+	XCTAssertEqual([object retainCount], before, @"mutable array leaked an element");
+	[object release];
+}
+
+- (void) testArrayGrowth
+{
+	NSMutableArray *append = [NSMutableArray arrayWithCapacity:0];
+	NSMutableArray *insert = [NSMutableArray arrayWithCapacity:1];
+	NSUInteger i;
+	for(i=0; i<128; i++)
+		{
+		NSNumber *number = [NSNumber numberWithUnsignedInt:(unsigned) i];
+		[append addObject:number];
+		[insert insertObject:number atIndex:0];
+		}
+	XCTAssertEqual([append count], (NSUInteger) 128, @"append count");
+	XCTAssertEqual([insert count], (NSUInteger) 128, @"insert count");
+	for(i=0; i<128; i++)
+		XCTAssertEqualObjects([append objectAtIndex:i],
+			[insert objectAtIndex:127-i], @"growth damaged array contents");
+}
+
+@end
+
+#endif

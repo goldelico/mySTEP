@@ -35,6 +35,7 @@
 static Class __mutableArrayClass = Nil;
 static Class __arrayClass = Nil;
 static Class __stringClass = Nil;
+static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 
 //*****************************************************************************
@@ -328,11 +329,14 @@ static Class __stringClass = Nil;
 {
 	if (count > 0)									// designated initializer
 		{
-		unsigned i;
+		NSUInteger i;
 
-		// use OBJC_MALLOC?
-		if ((_contents = objc_malloc(sizeof(id) * count)) == 0)
-			[NSException raise: NSMallocException format:@"malloc failed in NSArray -initWithObjects:count:"];
+		if (count > maxArrayCapacity ||
+			(_contents = objc_malloc(sizeof(id) * count)) == NULL)
+			{
+			[self release];
+			[NSException raise:NSMallocException format:@"Unable to allocate NSArray contents"];
+			}
 
 		for (i = 0; i < count; i++)
 			{
@@ -811,11 +815,11 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 - (id) initWithCapacity:(NSUInteger)cap
 {
 	_capacity = (cap == 0) ? 1 : cap;
-	// use OBJC_MALLOC?
-	if ((_contents = objc_malloc(sizeof(id) * _capacity)) == 0)
+	if (_capacity > maxArrayCapacity ||
+		(_contents = objc_malloc(sizeof(id) * _capacity)) == NULL)
 		{
 		[self release];
-		[NSException raise:NSMallocException format:@"malloc failed in NSMutableArray -initWithCapacity:"];
+		[NSException raise:NSMallocException format:@"Unable to allocate NSMutableArray contents"];
 		}
 	return self;
 }
@@ -824,16 +828,17 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 {
 	NSUInteger i;
 	_capacity = (count == 0) ? 1 : count;
-	// use OBJC_MALLOC?
-	if ((_contents = objc_malloc(sizeof(id) * _capacity)) == 0)
+	if (_capacity > maxArrayCapacity ||
+		(_contents = objc_malloc(sizeof(id) * _capacity)) == NULL)
 		{
-		[NSException raise:NSMallocException format:@"malloc failed in NSMutableArray -initWithObjects:count:"];
 		[self release];
+		[NSException raise:NSMallocException format:@"Unable to allocate NSMutableArray contents"];
 		}
 	for (i = 0; i < count; i++)
 		{
 		if ((_contents[i] = [objects[i] retain]) == nil)
 			{
+			_count = i; // release the objects retained so far
 			[self release];
 			[NSException raise: NSInvalidArgumentException format: @"NSMutableArray initWithObjects: Tried to add nil"];
 			}
@@ -875,9 +880,12 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 	if (_count >= _capacity)
 		{
 		id *ptr;
-		NSUInteger newcapacity = 2*_count+2;	// exponentially grow
-		if ((ptr = objc_realloc(_contents, newcapacity * sizeof(id))) == 0)
-			[NSException raise: NSMallocException format: @"Unable to grow %@", self];
+		NSUInteger newcapacity;
+		if (_count >= maxArrayCapacity)
+			[NSException raise:NSMallocException format:@"NSMutableArray capacity overflow"];
+		newcapacity = _count >= maxArrayCapacity / 2 ? maxArrayCapacity : 2*_count+2;
+		if ((ptr = objc_realloc(_contents, newcapacity * sizeof(id))) == NULL)
+			[NSException raise:NSMallocException format:@"Unable to grow NSMutableArray"];
 		_capacity = newcapacity;
 		_contents = ptr;
 		}
@@ -898,9 +906,12 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 	if (_count == _capacity)
 		{ // needs more space
 			id *ptr;
-			NSUInteger newcapacity = 2*_count+2;	// exponentially grow
-			if ((ptr = objc_realloc(_contents, newcapacity * sizeof(id))) == 0)
-				[NSException raise: NSMallocException format: @"Unable to grow %@", self];
+			NSUInteger newcapacity;
+			if (_count >= maxArrayCapacity)
+				[NSException raise:NSMallocException format:@"NSMutableArray capacity overflow"];
+			newcapacity = _count >= maxArrayCapacity / 2 ? maxArrayCapacity : 2*_count+2;
+			if ((ptr = objc_realloc(_contents, newcapacity * sizeof(id))) == NULL)
+				[NSException raise:NSMallocException format:@"Unable to grow NSMutableArray"];
 			_capacity = newcapacity;
 			_contents = ptr;
 		}
