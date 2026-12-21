@@ -620,6 +620,32 @@ static void waitManagedThreadFlag(struct managed_thread_test *test, BOOL *flag)
 
 @end
 
+struct run_loop_thread_test
+{
+	NSRunLoop *loop;
+	NSRunLoop *mainLoop;
+	BOOL stable;
+};
+
+static void *runLoopThreadTest(void *arg)
+{
+	struct run_loop_thread_test *test = arg;
+	NSAutoreleasePool *pool = [NSAutoreleasePool new];
+	unsigned i;
+	test->loop = [[NSRunLoop currentRunLoop] retain];
+	test->mainLoop = [NSRunLoop mainRunLoop];
+	test->stable = test->loop != nil;
+	for(i=0; i<10000; i++)
+		if([NSRunLoop currentRunLoop] != test->loop ||
+			[NSRunLoop mainRunLoop] != test->mainLoop)
+			{
+			test->stable = NO;
+			break;
+			}
+	[pool release];
+	return NULL;
+}
+
 @interface NativeThreadTest : XCTestCase
 @end
 
@@ -753,6 +779,39 @@ static void waitManagedThreadFlag(struct managed_thread_test *test, BOOL *flag)
 		[argument release];
 		[self verifyThreadTest:&test.native mainThread:mainThread pool:mainPool];
 		}
+}
+
+- (void) testRunLoopIdentity
+{
+	enum { Workers = 4 };
+	struct run_loop_thread_test tests[Workers] = { { 0 } };
+	pthread_t threads[Workers];
+	unsigned i, j, started;
+	NSRunLoop *mainLoop;
+
+	// Ask for the main loop in workers, possibly before the main thread.
+	for(started=0; started<Workers; started++)
+		if(pthread_create(&threads[started], NULL, runLoopThreadTest,
+			&tests[started]) != 0)
+			break;
+	for(i=0; i<started; i++)
+		if(pthread_join(threads[i], NULL) != 0)
+			abort();
+	mainLoop = [NSRunLoop mainRunLoop];
+	XCTAssertEqual(started, (unsigned) Workers, @"pthread_create");
+	XCTAssertNotNil(mainLoop, @"main run loop missing");
+	XCTAssertTrue([NSRunLoop currentRunLoop] == mainLoop,
+		@"main thread has the wrong run loop");
+	for(i=0; i<started; i++)
+		{
+		XCTAssertTrue(tests[i].stable, @"worker run loop changed");
+		XCTAssertTrue(tests[i].mainLoop == mainLoop, @"main run loop changed");
+		XCTAssertTrue(tests[i].loop != mainLoop, @"worker uses main run loop");
+		for(j=0; j<i; j++)
+			XCTAssertTrue(tests[i].loop != tests[j].loop, @"workers share a run loop");
+		}
+	for(i=0; i<started; i++)
+		[tests[i].loop release];
 }
 
 @end

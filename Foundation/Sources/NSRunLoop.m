@@ -31,6 +31,12 @@
 #include <time.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <pthread.h>
+#include <stdlib.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 //*****************************************************************************
 //
@@ -275,36 +281,45 @@
 
 @end /* _NSRunLoopPerformer */
 
-@implementation NSRunLoop
-
-// Class variables
-static NSThread *__currentThread = nil;
-static NSRunLoop *__currentRunLoop = nil;
+// The main loop has process lifetime, even if first requested by a worker.
 static NSRunLoop *__mainRunLoop = nil;
+static pthread_once_t mainRunLoopOnce = PTHREAD_ONCE_INIT;
 NSString *NSDefaultRunLoopMode = @"NSDefaultRunLoopMode";
+
+static void createMainRunLoop(void)
+{
+	__mainRunLoop = [NSRunLoop new];
+}
+
+@implementation NSRunLoop
 
 + (NSRunLoop *) currentRunLoop
 {
 	NSString *key = @"NSRunLoopThreadKey";
-	NSThread *t = [NSThread currentThread];
-	if(__currentThread != t)
+	NSMutableDictionary *dictionary = [[NSThread currentThread] threadDictionary];
+	NSRunLoop *loop = [dictionary objectForKey:key];
+	if(!loop)
 		{
-		__currentThread = t;
-
-		if((__currentRunLoop = [[t threadDictionary] objectForKey:key]) == nil)
-			{										// if current thread has no
-				__currentRunLoop = [NSRunLoop new];		// run loop create one
-				if(!__mainRunLoop)
-					__mainRunLoop=__currentRunLoop;		// the first runloop is the main runloop
-				[[t threadDictionary] setObject:__currentRunLoop forKey:key];
-				[__currentRunLoop release];
-			}
+		// Identify the main thread only on the first lookup.
+#ifdef __linux__
+		if(syscall(SYS_gettid) == getpid())
+			loop = [[NSRunLoop mainRunLoop] retain];
+#elif defined(__APPLE__)
+		if(pthread_main_np())
+			loop = [[NSRunLoop mainRunLoop] retain];
+#endif
+		if(!loop)
+			loop = [NSRunLoop new];
+		[dictionary setObject:loop forKey:key];
+		[loop release];
 		}
-	return __currentRunLoop;
+	return loop;
 }
 
 + (NSRunLoop *) mainRunLoop
 {
+	if(pthread_once(&mainRunLoopOnce, createMainRunLoop) != 0)
+		abort();
 	return __mainRunLoop;
 }
 
@@ -922,7 +937,7 @@ NSString *NSDefaultRunLoopMode = @"NSDefaultRunLoopMode";
 + (void) _removeWatcher:(id) watcher
 {
 	// FIXME: remove from all runloops
-	[__mainRunLoop _removeWatcher:watcher];
+	[[NSRunLoop mainRunLoop] _removeWatcher:watcher];
 }
 
 - (void) removePort:(NSPort *)aPort forMode:(NSString *)mode;
