@@ -813,6 +813,66 @@ static void *readThreadStatus(void *arg)
 
 @end
 
+
+@interface NotificationRemovalObserver : NSObject
+{
+@public
+	NSUInteger calls;
+}
+- (void) received:(NSNotification *)notification;
+@end
+
+@implementation NotificationRemovalObserver
+
+- (void) received:(NSNotification *)notification
+{
+	calls++;
+}
+
+@end
+
+@interface NotificationRemovalTest : XCTestCase
+@end
+
+@implementation NotificationRemovalTest
+
+- (void) testRemoveObservers
+{
+	NSNotificationCenter *center = [NSNotificationCenter new];
+	NotificationRemovalObserver *a = [NotificationRemovalObserver new];
+	NotificationRemovalObserver *b = [NotificationRemovalObserver new];
+	NSObject *sender = [NSObject new];
+
+	[center removeObserver:a]; // empty tables
+	[center addObserver:a selector:@selector(received:) name:@"TestRemoval" object:nil];
+	[center addObserver:a selector:@selector(received:) name:@"TestRemoval" object:sender];
+	[center addObserver:b selector:@selector(received:) name:@"TestRemoval" object:nil];
+	[center postNotificationName:@"TestRemoval" object:sender];
+	XCTAssertEqual(a->calls, (NSUInteger) 2, @"both registrations must receive");
+	XCTAssertEqual(b->calls, (NSUInteger) 1, @"second observer");
+
+	[center removeObserver:a name:@"TestRemoval" object:sender];
+	[center postNotificationName:@"TestRemoval" object:sender];
+	XCTAssertEqual(a->calls, (NSUInteger) 3, @"only wildcard registration remains");
+	XCTAssertEqual(b->calls, (NSUInteger) 2, @"second observer unaffected");
+
+	[center removeObserver:a];
+	[center removeObserver:a]; // no matching registration
+	[center postNotificationName:@"TestRemoval" object:sender];
+	XCTAssertEqual(a->calls, (NSUInteger) 3, @"removed observer still notified");
+	XCTAssertEqual(b->calls, (NSUInteger) 3, @"second observer remains");
+
+	[center removeObserver:b];
+	[center postNotificationName:@"TestRemoval" object:sender];
+	XCTAssertEqual(b->calls, (NSUInteger) 3, @"last observer still notified");
+	[center release];
+	[sender release];
+	[a release];
+	[b release];
+}
+
+@end
+
 #endif
 
 @interface FunctionsTest : XCTestCase {

@@ -143,8 +143,8 @@ static NSDistributedNotificationCenter *_defaultDistributedCenter = nil;
 		if (reg->observer == observer)
 			[list addObject:reg];
 
-	for (i = [list count]-1; i >= 0; i--)
-		NSHashRemove(observerItems, [list objectAtIndex:i]);
+	for (i = [list count]; i > 0; i--)
+		NSHashRemove(observerItems, [list objectAtIndex:i-1]);
 }
 
 @end /* GSNoteObjectObservers */
