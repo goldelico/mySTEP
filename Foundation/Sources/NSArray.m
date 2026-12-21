@@ -316,33 +316,28 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 - (id) initWithArray:(NSArray*)array copyItems:(BOOL) flag;
 { // items must conform to the copying protocol!
-	if(!flag)
-		return [self initWithObjects:array->_contents count:array->_count];
-	NIMP;
-	// FIXME: placing this on the stack is dangerous...
-	id newObjects[_count];
-	NSArray *newArray;
-	BOOL needCopy = NO;
-	NSUInteger i;
+	self = [self initWithObjects:array->_contents count:array->_count];
+	if (!self || !flag)
+		return self;
 
-	for (i = 0; i < _count; i++)
-		{
-		newObjects[i] = [_contents[i] copy];
-		if (newObjects[i] != _contents[i])
-			needCopy = YES;	// was really copied
-		}
-	if (needCopy || [self isKindOfClass: __mutableArrayClass])
-		{ // a deep copy is required
-			newArray = [[self class] alloc];
-			newArray = [newArray initWithObjects:newObjects count:_count];
-		}
-	else
-		newArray = [self retain];
-
-	for (i = 0; i < _count; i++)
-		[newObjects[i] release];
-	[self release];
-	return newArray;
+	// Replace the retained objects one at a time, keeping the array
+	// valid so that dealloc can also clean up a failed copy.
+	NS_DURING
+		NSUInteger i;
+		for (i = 0; i < _count; i++)
+			{
+			id old = _contents[i];
+			id object = [old copy];
+			if (!object)
+				[NSException raise:NSInvalidArgumentException format:@"NSArray: Copy returned nil"];
+			_contents[i] = object;
+			[old release];
+			}
+	NS_HANDLER
+		[self release];
+		[localException raise];
+	NS_ENDHANDLER
+	return self;
 }
 
 - (id) init { return [self initWithObjects: NULL count: 0]; }

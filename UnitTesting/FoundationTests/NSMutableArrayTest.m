@@ -107,6 +107,40 @@ static BOOL arrayDesignatedInitializerCalled;
 
 @end
 
+static NSUInteger arrayCopyLiveObjects;
+
+@interface ArrayCopyTestObject : NSObject <NSCopying>
+{
+@public
+	BOOL failCopy;
+}
+@end
+
+@implementation ArrayCopyTestObject
+
+- (id) init
+{
+	self = [super init];
+	if (self)
+		arrayCopyLiveObjects++;
+	return self;
+}
+
+- (id) copyWithZone:(NSZone *)zone
+{
+	if (failCopy)
+		[NSException raise:NSInvalidArgumentException format:@"Intentional copy failure"];
+	return [[ArrayCopyTestObject allocWithZone:zone] init];
+}
+
+- (void) dealloc
+{
+	arrayCopyLiveObjects--;
+	[super dealloc];
+}
+
+@end
+
 @interface ArrayAllocationTest : XCTestCase
 @end
 
@@ -242,6 +276,46 @@ static BOOL arrayDesignatedInitializerCalled;
 	XCTAssertEqualObjects([result lastObject], @"end", @"appended object");
 	XCTAssertEqualObjects([doubled lastObject], @"a", @"last joined object");
 	XCTAssertEqual([source count], (NSUInteger) 32768, @"source unchanged");
+}
+
+- (void) testArrayCopyItems
+{
+	NSMutableArray *item = [NSMutableArray arrayWithObject:@"a"];
+	NSArray *source = [NSArray arrayWithObject:item];
+	NSArray *shallow = [[[NSArray alloc] initWithArray:source copyItems:NO] autorelease];
+	NSMutableArray *copied = [[[NSMutableArray alloc] initWithArray:source copyItems:YES] autorelease];
+	XCTAssertTrue([shallow objectAtIndex:0] == item, @"retain original item");
+	XCTAssertFalse([copied objectAtIndex:0] == item, @"copy item independently");
+	XCTAssertEqualObjects([copied objectAtIndex:0], item, @"copy contents");
+
+	[item addObject:@"b"];
+	XCTAssertEqual([[shallow objectAtIndex:0] count], (NSUInteger) 2, @"shared item");
+	XCTAssertEqual([[copied objectAtIndex:0] count], (NSUInteger) 1, @"independent item");
+	[copied insertObject:@"c" atIndex:1];
+	XCTAssertEqual([copied count], (NSUInteger) 2, @"mutable result capacity");
+
+	shallow = [[[NSArray alloc] initWithArray:[NSArray array] copyItems:YES] autorelease];
+	XCTAssertEqual([shallow count], (NSUInteger) 0, @"copy empty array");
+}
+
+- (void) testArrayCopyItemsFailure
+{
+	NSUInteger before = arrayCopyLiveObjects;
+	ArrayCopyTestObject *first = [ArrayCopyTestObject new];
+	ArrayCopyTestObject *second = [ArrayCopyTestObject new];
+	NSArray *source = [[NSArray alloc] initWithObjects:first, second, nil];
+	NSUInteger firstCount = [first retainCount];
+	NSUInteger secondCount = [second retainCount];
+	second->failCopy = YES;
+	XCTAssertThrowsSpecificNamed([[NSArray alloc] initWithArray:source copyItems:YES],
+		NSException, NSInvalidArgumentException, @"copy failure");
+	XCTAssertEqual(arrayCopyLiveObjects, before + 2, @"release successful copy on failure");
+	XCTAssertEqual([first retainCount], firstCount, @"restore first source reference count");
+	XCTAssertEqual([second retainCount], secondCount, @"restore second source reference count");
+	[source release];
+	[first release];
+	[second release];
+	XCTAssertEqual(arrayCopyLiveObjects, before, @"release original objects");
 }
 
 @end
