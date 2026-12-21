@@ -1300,6 +1300,15 @@ ifneq ($(findstring -apple,$(TRIPLE)),-apple)
 	do [ "$$NAME" != "lib$(PRODUCT_NAME)-$(DEBIAN_RELEASE).so" ] && rm -f "$$NAME"; \
 	done; true )
 endif # ($(findstring -apple,$(TRIPLE)),-apple)
+else # non-framework bundles and tools
+ifneq ($(findstring -linux-,$(TRIPLE)),)
+ifneq ($(filter-out staging none,$(DEBIAN_RELEASE)),)
+	# provide the stable executable name in the release-specific package
+	if [ -f "/tmp/$(TMP_DATA)/$(TARGET_INSTALL_PATH)/$(NAME_EXT)/$(CONTENTS)/$(T)/$(EXECUTABLE_NAME)-$(DEBIAN_RELEASE)" ]; then \
+		ln -sf "$(EXECUTABLE_NAME)-$(DEBIAN_RELEASE)" "/tmp/$(TMP_DATA)/$(TARGET_INSTALL_PATH)/$(NAME_EXT)/$(CONTENTS)/$(T)/$(EXECUTABLE_NAME)"; \
+	fi
+endif
+endif
 endif # ($(WRAPPER_EXTENSION),framework)
 endif # ($(TRIPLE),)
 ifeq ($(WRAPPER_EXTENSION),framework)
