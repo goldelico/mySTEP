@@ -494,7 +494,10 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 - (NSUInteger) indexOfObjectIdenticalTo:(id)anObject inRange:(NSRange)aRange
 {
-	NSUInteger i, e = MIN(NSMaxRange(aRange), _count);
+	NSUInteger i, e;
+	if (aRange.location >= _count)
+		return NSNotFound;
+	e = aRange.location + MIN(aRange.length, _count - aRange.location);
 
 	for (i = aRange.location; i < e; i++)
 		if (anObject == _contents[i])
@@ -533,7 +536,10 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 - (NSUInteger) indexOfObject:(id)anObject inRange:(NSRange)aRange
 {
-	NSUInteger i, e = MIN(NSMaxRange(aRange), _count);
+	NSUInteger i, e;
+	if (aRange.location >= _count)
+		return NSNotFound;
+	e = aRange.location + MIN(aRange.length, _count - aRange.location);
 
 	for (i = aRange.location; i < e; i++)
 		{
@@ -946,8 +952,11 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 
 - (void) removeObjectIdenticalTo:(id) anObject inRange:(NSRange)aRange
 {
-	NSUInteger i = MIN(NSMaxRange(aRange), _count);
+	NSUInteger i;
 	id o;
+	if (aRange.location >= _count)
+		return;
+	i = aRange.location + MIN(aRange.length, _count - aRange.location);
 
 	while (i-- > aRange.location)
 		{
@@ -1021,8 +1030,11 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 
 - (void) removeObject:(id) anObject inRange:(NSRange)aRange
 {
-	NSUInteger i = MIN(NSMaxRange(aRange), _count);
+	NSUInteger i;
 	id o;
+	if (aRange.location >= _count)
+		return;
+	i = aRange.location + MIN(aRange.length, _count - aRange.location);
 
 	while (i-- > aRange.location)
 		{
@@ -1124,7 +1136,10 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 
 - (void) removeObjectsInRange:(NSRange)aRange
 {
-	NSUInteger i = MIN(NSMaxRange(aRange), [self count]);
+	NSUInteger i, count = [self count];
+	if (aRange.location >= count)
+		return;
+	i = aRange.location + MIN(aRange.length, count - aRange.location);
 	while (i-- > aRange.location)
 		[self removeObjectAtIndex: i];
 }

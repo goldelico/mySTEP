@@ -233,6 +233,51 @@
 	XCTAssertEqualObjects(array, expected, @"replace from overlapping source range");
 }
 
+- (void) testSearchClippedRange
+{
+	NSObject *object = [[[NSObject alloc] init] autorelease];
+	NSArray *array = [NSArray arrayWithObjects:object, @"a", object, nil];
+	NSRange tail = NSMakeRange(1, (NSUInteger) -1);
+	NSRange empty = NSMakeRange(3, 0);
+	NSRange outside = NSMakeRange(4, 1);
+	XCTAssertEqual([array indexOfObject:object inRange:tail], (NSUInteger) 2,
+		@"search clipped tail");
+	XCTAssertEqual([array indexOfObjectIdenticalTo:object inRange:tail], (NSUInteger) 2,
+		@"identity search clipped tail");
+	XCTAssertEqual([array indexOfObject:object inRange:empty], (NSUInteger) NSNotFound,
+		@"empty range");
+	XCTAssertEqual([array indexOfObjectIdenticalTo:object inRange:outside], (NSUInteger) NSNotFound,
+		@"outside range");
+}
+
+- (void) testRemoveObjectClippedRange
+{
+	NSObject *object = [[[NSObject alloc] init] autorelease];
+	NSArray *original = [NSArray arrayWithObjects:object, @"a", object, object, nil];
+	NSArray *expected = [NSArray arrayWithObjects:object, @"a", nil];
+	NSMutableArray *array = [NSMutableArray arrayWithArray:original];
+	NSRange tail = NSMakeRange(1, (NSUInteger) -1);
+	[array removeObject:object inRange:tail];
+	XCTAssertEqualObjects(array, expected, @"remove equal objects in clipped tail");
+	array = [NSMutableArray arrayWithArray:original];
+	[array removeObjectIdenticalTo:object inRange:tail];
+	XCTAssertEqualObjects(array, expected, @"remove identical objects in clipped tail");
+	[array removeObject:object inRange:NSMakeRange(3, 1)];
+	[array removeObjectIdenticalTo:object inRange:NSMakeRange(2, 0)];
+	XCTAssertEqualObjects(array, expected, @"no removal outside array");
+}
+
+- (void) testRemoveObjectsClippedRange
+{
+	NSMutableArray *array = [NSMutableArray arrayWithObjects: @"a", @"b", @"c", nil];
+	NSArray *expected = [NSArray arrayWithObject:@"a"];
+	[array removeObjectsInRange:NSMakeRange(1, (NSUInteger) -1)];
+	XCTAssertEqualObjects(array, expected, @"remove clipped tail");
+	[array removeObjectsInRange:NSMakeRange(1, 0)];
+	[array removeObjectsInRange:NSMakeRange(2, 1)];
+	XCTAssertEqualObjects(array, expected, @"empty and outside ranges");
+}
+
 @end
 
 #endif
