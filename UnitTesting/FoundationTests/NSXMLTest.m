@@ -8,7 +8,12 @@
 
 #import <XCTest/XCTest.h>
 
+#ifdef __mySTEP__
+// The delegate is declared as an NSObject category on mySTEP.
+@interface NSXMLTest : XCTestCase
+#else
 @interface NSXMLTest : XCTestCase <NSXMLParserDelegate>
+#endif
 {
 	NSXMLDocument *doc;
 	NSString *str;
