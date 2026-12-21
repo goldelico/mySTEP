@@ -269,6 +269,54 @@ static BOOL runRefCountWorkers(id obj, void *(*worker)(void *))
 }
 
 @end
+
+static NSUInteger poolDrainDeallocCount;
+
+@interface PoolDrainTestObject : NSObject
+{
+@public
+	BOOL spawn;
+}
+@end
+
+@implementation PoolDrainTestObject
+
+- (void) dealloc
+{
+	poolDrainDeallocCount++;
+	if(spawn)
+		[[PoolDrainTestObject new] autorelease];
+	[super dealloc];
+}
+
+@end
+
+@interface AutoreleasePoolTest : XCTestCase
+@end
+
+@implementation AutoreleasePoolTest
+
+- (void) testAutoreleaseDuringDrain
+{
+	NSUInteger pass, i;
+	for(pass=0; pass<2; pass++)
+		{
+		NSAutoreleasePool *pool = [NSAutoreleasePool new];
+		poolDrainDeallocCount = 0;
+		for(i=0; i<40; i++)
+			{
+			PoolDrainTestObject *obj = [PoolDrainTestObject new];
+			obj->spawn = YES;
+			[obj autorelease];
+			}
+		[pool release];
+		XCTAssertEqual(poolDrainDeallocCount, (NSUInteger) 80,
+			@"objects autoreleased during pool drain must also be released");
+		}
+}
+
+@end
+
 #endif
 
 @interface FunctionsTest : XCTestCase {

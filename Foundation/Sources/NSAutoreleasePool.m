@@ -319,10 +319,12 @@ static void drain(NSAutoreleasePool *self)
 		}
 	for(released = self->_released_head; released; released=released->next)
 		{ // just release objects added to array containers
-			id *p=released->objects;
-			while(released->count > 0)
+			NSUInteger i=0;
+			// A release can autorelease more objects into this pool.
+			// Keep count as the append position until this array is drained.
+			while(i < released->count)
 				{
-				id anObject=*p;
+				id anObject=released->objects[i++];
 #if 0
 				// CHECKME: what is this check good for if we use released->count?
 				if(!anObject)
@@ -332,13 +334,13 @@ static void drain(NSAutoreleasePool *self)
 				fprintf(stderr, "ARP %p: drain(): release obj=%p class=%s\n", self, anObject, class_getName(object_getClass(anObject)));
 #endif
 				objc_check_malloc();
+				self->_released_count--;
 				[anObject release];
 				objc_check_malloc();
-				p++;
-				released->count--;
-				self->_released_count--;
 				}
+			released->count=0;
 		}
+	self->_released=self->_released_head;
 #if 0
 	fprintf(stderr, "ARP %p: drain() - final memory=%lu count=%u allocated=%u retainCount=%lu\n", self, NSRealMemoryAvailable(), self->_released_count, __NSAllocatedObjects, (unsigned long)NSGetExtraRefCount(self));
 #endif
