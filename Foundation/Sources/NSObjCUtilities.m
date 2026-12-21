@@ -610,9 +610,6 @@ BOOL __doingNSLog;	// can be used in debugging tools to disable messages generat
 
 void NSLogv(NSString *format, va_list args)
 {
-#ifndef __mySTEP__
-	NSUInteger __NSAllocatedObjects=0;
-#endif
 	if(__printLog)
 		{
 		NSAutoreleasePool *pool;
@@ -634,7 +631,12 @@ void NSLogv(NSString *format, va_list args)
 		prefix = [NSString stringWithFormat: __logMemory?@"%@ %@[%d] [%lu/%lu] ":@"%@ %@[%d] ",
 				  [[NSCalendarDate calendarDate] descriptionWithCalendarFormat: @"%b %d %H:%M:%S.%F"],
 				  [[[NSProcessInfo processInfo] processName] lastPathComponent],
-				  getpid(), NSRealMemoryAvailable(), __NSAllocatedObjects
+				  getpid(), NSRealMemoryAvailable(),
+#ifdef __mySTEP__
+				  __NSGetAllocatedObjects()
+#else
+				  (NSUInteger) 0
+#endif
 				  ];
 #else
 		prefix=nil;

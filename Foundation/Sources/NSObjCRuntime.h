@@ -462,11 +462,11 @@ _classIsKindOfClass(Class c, Class aClass)
 
 #define LEAK(CALL) \
 	{ \
-	NSInteger p=__NSAllocatedObjects, p2; \
+	NSInteger p=__NSGetAllocatedObjects(), p2; \
 	NSAutoreleasePool *arp=[NSAutoreleasePool new]; \
 	CALL; \
 	[arp release]; \
-	p2=__NSAllocatedObjects; \
+	p2=__NSGetAllocatedObjects(); \
 	if(p2 != p) \
 		NSLog(@"[%@ %@] allocation change %ld", NSStringFromClass([self class]), NSStringFromSelector(_cmd), p2 - p); \
 	}
@@ -474,12 +474,12 @@ _classIsKindOfClass(Class c, Class aClass)
 #define LEAK_OBJ(CALL) \
 	({ \
 	id r; \
-	NSInteger p=__NSAllocatedObjects, p2; \
+	NSInteger p=__NSGetAllocatedObjects(), p2; \
 	NSAutoreleasePool *arp=[NSAutoreleasePool new]; \
 	r=CALL; \
 	[r retain]; \
 	[arp release]; \
-	p2=__NSAllocatedObjects; \
+	p2=__NSGetAllocatedObjects(); \
 	if(p2 != p) \
 	NSLog(@"[%@ %@] allocation change %ld", NSStringFromClass([self class]), NSStringFromSelector(_cmd), p2 - p); \
 	[r autorelease]; \

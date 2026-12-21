@@ -347,7 +347,7 @@ static void drain(NSAutoreleasePool *self)
 		}
 	self->_released=self->_released_head;
 #if 0
-	fprintf(stderr, "ARP %p: drain() - final memory=%lu count=%u allocated=%u retainCount=%lu\n", self, NSRealMemoryAvailable(), self->_released_count, __NSAllocatedObjects, (unsigned long)NSGetExtraRefCount(self));
+	fprintf(stderr, "ARP %p: drain() - final memory=%lu count=%u allocated=%u retainCount=%lu\n", self, NSRealMemoryAvailable(), self->_released_count, __NSGetAllocatedObjects(), (unsigned long)NSGetExtraRefCount(self));
 #endif
 }
 

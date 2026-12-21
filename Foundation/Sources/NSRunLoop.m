@@ -393,7 +393,11 @@ NSString *NSDefaultRunLoopMode = @"NSDefaultRunLoopMode";
 	NSUInteger i, loop;
 	NSMutableArray *timers;
 	NSAutoreleasePool *arp;
-	NSUInteger _prevAllocated=__NSAllocatedObjects;
+	// Enable with the allocation diagnostics below.
+#define TRACE_RUNLOOP_ALLOCATION_COUNT 0
+#if TRACE_RUNLOOP_ALLOCATION_COUNT
+	NSUInteger _prevAllocated=__NSGetAllocatedObjects();
+#endif
 	BOOL anyInput;
 	NSDate *limitDate=[NSDate distantFuture];	// default
 
@@ -625,9 +629,10 @@ NSString *NSDefaultRunLoopMode = @"NSDefaultRunLoopMode";
 #endif
 		_current_mode = saved_mode;
 		[arp release];
-#if 0
-		if(__NSAllocatedObjects > _prevAllocated)
-			fprintf(stderr, "_runLoopForMode: idle leaked objects per loop %lu\n", __NSAllocatedObjects - _prevAllocated);
+#if TRACE_RUNLOOP_ALLOCATION_COUNT
+		NSUInteger allocated = __NSGetAllocatedObjects();
+		if(allocated > _prevAllocated)
+			fprintf(stderr, "_runLoopForMode: idle leaked objects per loop %lu\n", (unsigned long) (allocated - _prevAllocated));
 #endif
 		[NSNotificationQueue _runLoopIdle];			// still dispatch pending notifications if we timeout (incl. task terminated)
 		return NO;	// don't wait - we have no watchers
@@ -713,10 +718,12 @@ NSString *NSDefaultRunLoopMode = @"NSDefaultRunLoopMode";
 		}
 	else
 		[arp release];
-#if 0
-	if(__NSAllocatedObjects > _prevAllocated)
-		fprintf(stderr, "_runLoopForMode: select_return %d leaked objects per loop %lu\n", select_return, __NSAllocatedObjects - _prevAllocated);
+#if TRACE_RUNLOOP_ALLOCATION_COUNT
+	NSUInteger allocated = __NSGetAllocatedObjects();
+	if(allocated > _prevAllocated)
+		fprintf(stderr, "_runLoopForMode: select_return leaked objects per loop %lu\n", (unsigned long) (allocated - _prevAllocated));
 #endif
+#undef TRACE_RUNLOOP_ALLOCATION_COUNT
 	return anyInput;
 }
 

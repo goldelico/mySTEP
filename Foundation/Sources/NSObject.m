@@ -65,6 +65,60 @@ typedef struct _object_layout
 	// the bytes defined by NSObject follow here
 } *_object_layout;
 
+// NSUInteger is unsigned long on LP64, unsigned int otherwise.
+// Prefer native atomics; do not introduce a dependency on libatomic.
+#if (__LP64__ && __GCC_ATOMIC_LONG_LOCK_FREE == 2) || (!__LP64__ && __GCC_ATOMIC_INT_LOCK_FREE == 2)
+#define REFCOUNT_ATOMIC 1
+#elif (__LP64__ && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_8)) || (!__LP64__ && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4))
+#define REFCOUNT_SYNC 1
+#else
+#include <pthread.h>
+static pthread_mutex_t refCountLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t allocationCountLock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+// Keep the exported diagnostic counter, but serialize all our accesses.
+NSUInteger __NSGetAllocatedObjects(void)
+{
+#if defined(REFCOUNT_ATOMIC)
+	return __atomic_load_n(&__NSAllocatedObjects, __ATOMIC_RELAXED);
+#elif defined(REFCOUNT_SYNC)
+	return __sync_val_compare_and_swap(&__NSAllocatedObjects, 0, 0);
+#else
+	NSUInteger result;
+	pthread_mutex_lock(&allocationCountLock);
+	result = __NSAllocatedObjects;
+	pthread_mutex_unlock(&allocationCountLock);
+	return result;
+#endif
+}
+
+static void incrementAllocatedObjects(void)
+{
+#if defined(REFCOUNT_ATOMIC)
+	__atomic_fetch_add(&__NSAllocatedObjects, 1, __ATOMIC_RELAXED);
+#elif defined(REFCOUNT_SYNC)
+	__sync_fetch_and_add(&__NSAllocatedObjects, 1);
+#else
+	pthread_mutex_lock(&allocationCountLock);
+	__NSAllocatedObjects++;
+	pthread_mutex_unlock(&allocationCountLock);
+#endif
+}
+
+static void decrementAllocatedObjects(void)
+{
+#if defined(REFCOUNT_ATOMIC)
+	__atomic_fetch_sub(&__NSAllocatedObjects, 1, __ATOMIC_RELAXED);
+#elif defined(REFCOUNT_SYNC)
+	__sync_fetch_and_sub(&__NSAllocatedObjects, 1);
+#else
+	pthread_mutex_lock(&allocationCountLock);
+	__NSAllocatedObjects--;
+	pthread_mutex_unlock(&allocationCountLock);
+#endif
+}
+
 NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 { // object allocation
 	id newobject=nil;
@@ -92,7 +146,7 @@ NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 			memset (newobject, 0, size);
 			newobject = (id)&((_object_layout)newobject)[1];
 			object_setClass(newobject, aClass);	// install class pointer
-			__NSAllocatedObjects++;	// one more
+			incrementAllocatedObjects();	// one more
 #if 0
 			fprintf(stderr, "NSAllocateObject(%lu) -> %p [%s alloc]\n", size, &((_object_layout)newobject)[1], class_getName(aClass));
 #endif
@@ -118,7 +172,7 @@ void NSDeallocateObject(NSObject *anObject)
 		__NSCountDeallocate([anObject class]);
 //		object_setClass((id)anObject, __zombieClass);	// install zombie class pointer - but that is useless unless we do NOT free the object...
 		objc_free(o);
-		__NSAllocatedObjects--;	// one less
+		decrementAllocatedObjects();	// one less
 		}
 	objc_check_malloc();
 }
@@ -135,17 +189,6 @@ NSObject *NSCopyObject(NSObject *obj, NSUInteger extraBytes, NSZone *zone)
 		memcpy(newobject, obj, class_getInstanceSize(aClass));
 	return newobject;
 }
-
-// NSUInteger is unsigned long on LP64, unsigned int otherwise.
-// Prefer native atomics; do not introduce a dependency on libatomic.
-#if (__LP64__ && __GCC_ATOMIC_LONG_LOCK_FREE == 2) || (!__LP64__ && __GCC_ATOMIC_INT_LOCK_FREE == 2)
-#define REFCOUNT_ATOMIC 1
-#elif (__LP64__ && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_8)) || (!__LP64__ && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4))
-#define REFCOUNT_SYNC 1
-#else
-#include <pthread.h>
-static pthread_mutex_t refCountLock = PTHREAD_MUTEX_INITIALIZER;
-#endif
 
 NSUInteger NSGetExtraRefCount(id anObject)
 {

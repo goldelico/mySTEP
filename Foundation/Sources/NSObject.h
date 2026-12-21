@@ -105,7 +105,9 @@ OBJC_ROOT_CLASS
 
 @end
 
+// Legacy diagnostic symbol; only read directly when allocation is quiescent.
 extern NSUInteger __NSAllocatedObjects;
+NSUInteger __NSGetAllocatedObjects(void);
 
 NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone);	// object allocation
 void NSDeallocateObject(NSObject *anObject);	// object deallocation

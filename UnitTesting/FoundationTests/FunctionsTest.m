@@ -79,6 +79,59 @@ static BOOL runRefCountWorkers(id obj, void *(*worker)(void *))
 	return ok;
 }
 
+
+// Allocate in parallel, keep all objects live until the first snapshot,
+// then deallocate in parallel. No autorelease pools or TLS are required.
+enum { AllocationWorkers = 4, AllocationIterations = 8192 };
+struct allocation_batch
+{
+	Class aClass;
+	NSUInteger count;
+	id objects[AllocationIterations];
+};
+
+static void *allocateBatch(void *arg)
+{
+	struct allocation_batch *batch = arg;
+	while(batch->count < AllocationIterations)
+		{
+		id obj = NSAllocateObject(batch->aClass, 0, NSDefaultMallocZone());
+		if(!obj)
+			return (void *) 1;
+		batch->objects[batch->count++] = obj;
+		}
+	return NULL;
+}
+
+static void *releaseBatch(void *arg)
+{
+	struct allocation_batch *batch = arg;
+	while(batch->count)
+		NSDeallocateObject(batch->objects[--batch->count]);
+	return NULL;
+}
+
+static BOOL runAllocationWorkers(struct allocation_batch *batches,
+	void *(*worker)(void *))
+{
+	pthread_t workers[AllocationWorkers];
+	unsigned started, i;
+	BOOL ok;
+	for(started=0; started<AllocationWorkers; started++)
+		if(pthread_create(&workers[started], NULL, worker, &batches[started]) != 0)
+			break;
+	ok = started == AllocationWorkers;
+	for(i=0; i<started; i++)
+		{
+		void *result;
+		if(pthread_join(workers[i], &result) != 0)
+			abort();
+		if(result)
+			ok = NO;
+		}
+	return ok;
+}
+
 @implementation AllocationTest
 
 - (void) testAllocationLayout
@@ -213,21 +266,21 @@ static BOOL runRefCountWorkers(id obj, void *(*worker)(void *))
 - (void) testAllocationCount
 {
 	Class aClass = [AllocationTestObject class];
-	NSUInteger before = __NSAllocatedObjects;
+	NSUInteger before = __NSGetAllocatedObjects();
 	id obj = NSAllocateObject(aClass, 0, NSDefaultMallocZone());
-	NSUInteger afterAlloc = __NSAllocatedObjects;
+	NSUInteger afterAlloc = __NSGetAllocatedObjects();
 	id copy = obj ? NSCopyObject(obj, 0, NSDefaultMallocZone()) : nil;
-	NSUInteger afterCopy = __NSAllocatedObjects;
+	NSUInteger afterCopy = __NSGetAllocatedObjects();
 	BOOL allocated = obj != nil, copied = copy != nil;
 	NSUInteger afterCopyRelease, afterRelease, afterOverflow;
 	id failed;
 
 	[copy release];
-	afterCopyRelease = __NSAllocatedObjects;
+	afterCopyRelease = __NSGetAllocatedObjects();
 	[obj release];
-	afterRelease = __NSAllocatedObjects;
+	afterRelease = __NSGetAllocatedObjects();
 	failed = NSAllocateObject(aClass, (NSUInteger) -1, NSDefaultMallocZone());
-	afterOverflow = __NSAllocatedObjects;
+	afterOverflow = __NSGetAllocatedObjects();
 
 	// Take all snapshots before assertions can allocate temporary objects.
 	XCTAssertTrue(allocated, @"allocation failed");
@@ -267,6 +320,37 @@ static BOOL runRefCountWorkers(id obj, void *(*worker)(void *))
 	XCTAssertEqual(increased, expected, @"lost increments");
 	XCTAssertTrue(decremented, @"decrement workers failed or released the last reference");
 	XCTAssertEqual(remaining, (NSUInteger) 0, @"lost decrements");
+}
+
+
+- (void) testConcurrentAllocationCount
+{
+	struct allocation_batch *batches = calloc(AllocationWorkers, sizeof(*batches));
+	Class aClass = [AllocationTestObject class];
+	NSUInteger before, afterAlloc, afterRelease, i;
+	BOOL allocated, released;
+
+	XCTAssertTrue(batches != NULL, @"batch allocation failed");
+	if(!batches)
+		return;
+	for(i=0; i<AllocationWorkers; i++)
+		batches[i].aClass = aClass;
+
+	before = __NSGetAllocatedObjects();
+	allocated = runAllocationWorkers(batches, allocateBatch);
+	afterAlloc = __NSGetAllocatedObjects();
+	released = runAllocationWorkers(batches, releaseBatch);
+	// Also clean up batches whose release worker could not be started.
+	for(i=0; i<AllocationWorkers; i++)
+		releaseBatch(&batches[i]);
+	afterRelease = __NSGetAllocatedObjects();
+	free(batches);
+
+	XCTAssertTrue(allocated, @"allocation workers failed");
+	XCTAssertTrue(released, @"deallocation workers failed");
+	XCTAssertEqual(afterAlloc, before + (NSUInteger) AllocationWorkers * AllocationIterations,
+		@"concurrent allocations lost counter increments");
+	XCTAssertEqual(afterRelease, before, @"concurrent deallocations lost counter decrements");
 }
 
 @end
@@ -341,9 +425,9 @@ static NSUInteger poolDrainDeallocCount;
 	from->pool_cache_count = 0;
 	from->pool_cache_size = 0;
 
-	before = __NSAllocatedObjects;
+	before = __NSGetAllocatedObjects();
 	[thread release];
-	after = __NSAllocatedObjects;
+	after = __NSGetAllocatedObjects();
 
 	XCTAssertTrue(count > 0, @"expected at least one cached pool");
 	XCTAssertEqual(before - after, count + 1,
