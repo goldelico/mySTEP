@@ -149,17 +149,17 @@ static struct thread_state *getThreadState(void)
 	return pthread_getspecific(threadKey);
 }
 
-// A second registration or an explicit launch makes the transition
-// permanent. No runtime or Foundation callbacks while holding the lock.
-static void noteThreadActivity(BOOL launching)
+// A known worker or an explicit launch makes the transition permanent.
+// Without native main-thread identification, use a second registration.
+// No runtime or Foundation callbacks while holding the lock.
+static void noteThreadActivity(BOOL knownMultiThreaded)
 {
 	BOOL notify;
 	pthread_mutex_lock(&threadStatusLock);
-	notify = !readThreadStatusLocked() && (launching || hasRegisteredThread);
+	notify = !readThreadStatusLocked() && (knownMultiThreaded || hasRegisteredThread);
 	if(notify)
 		setThreadStatusLocked();
-	if(!launching)
-		hasRegisteredThread = YES;
+	hasRegisteredThread = YES;
 	pthread_mutex_unlock(&threadStatusLock);
 
 	if(notify)
@@ -178,11 +178,14 @@ static void noteThreadActivity(BOOL launching)
 static struct thread_state *registerThread(NSThread *thread)
 {
 	struct thread_state *state = calloc(1, sizeof(*state));
+	NSThread *main;
 	if(!state)
 		abort();
 	state->thread = thread;
 	setThreadState(state);
-	noteThreadActivity(NO);
+	// A native worker may be the first Foundation caller in the process.
+	main = [NSThread mainThread];
+	noteThreadActivity(main != nil && thread != main);
 	return state;
 }
 

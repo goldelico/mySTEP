@@ -917,25 +917,37 @@ static void *readThreadStatus(void *arg)
 		name:NSWillBecomeMultiThreadedNotification object:nil];
 	for(pass=0; pass<2; pass++)
 		{
-		pthread_t thread;
-		struct thread_status_test test = { 0 };
-		int rc = pthread_create(&thread, NULL, readThreadStatus, &test);
-		XCTAssertEqual(rc, 0, @"pthread_create");
-		if(rc != 0)
-			break;
-		if(pthread_join(thread, NULL) != 0)
-			abort();
-		XCTAssertTrue(test.flag, @"native thread not detected");
+		enum { Workers = 4 };
+		pthread_t threads[Workers];
+		struct thread_status_test tests[Workers] = { { 0 } };
+		unsigned started, i;
+		BOOL notifiedOnWorker = NO;
+
+		// Several native threads may register during the first transition.
+		for(started=0; started<Workers; started++)
+			if(pthread_create(&threads[started], NULL, readThreadStatus,
+				&tests[started]) != 0)
+				break;
+		for(i=0; i<started; i++)
+			if(pthread_join(threads[i], NULL) != 0)
+				abort();
+		XCTAssertEqual(started, (unsigned) Workers, @"pthread_create");
+		for(i=0; i<started; i++)
+			{
+			XCTAssertTrue(tests[i].flag, @"native thread not detected");
+			if(observer->notificationThread == tests[i].thread)
+				notifiedOnWorker = YES;
+			[tests[i].thread release];
+			}
 		XCTAssertTrue([NSThread isMultiThreaded], @"thread status was reset");
 		if(!initiallyMultiThreaded && pass == 0)
 			{
 			XCTAssertTrue(observer->flagWasSet, @"flag not set during notification");
-			XCTAssertTrue(observer->notificationThread == test.thread,
-				@"notification was not delivered on the registering thread");
+			XCTAssertTrue(notifiedOnWorker,
+				@"notification was not delivered on a registering thread");
 			}
 		XCTAssertEqual(observer->notifications,
 			(NSUInteger) (initiallyMultiThreaded ? 0 : 1), @"transition notification count");
-		[test.thread release];
 		}
 	[[NSNotificationCenter defaultCenter] removeObserver:observer];
 	[observer release];
