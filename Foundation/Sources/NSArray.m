@@ -1002,10 +1002,12 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 	if (aRange.location > count || aRange.length > count - aRange.location)
 		[NSException raise: NSRangeException
 					format: @"replaceObjectsInRange: Replacing objects beyond end of array."];
+	if (anArray == self)
+		anArray = [NSArray arrayWithArray:self];
 	e = [anArray reverseObjectEnumerator];
 	while ((o = [e nextObject]))
 		[self insertObject: o atIndex: aRange.location];
-	aRange.location += aRange.length;
+	aRange.location += [anArray count];
 	[self removeObjectsInRange: aRange];
 }
 

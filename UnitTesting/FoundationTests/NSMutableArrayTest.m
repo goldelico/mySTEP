@@ -188,6 +188,51 @@
 	XCTAssertEqualObjects(array, original, @"invalid range must leave array unchanged");
 }
 
+- (void) testReplaceRangeDifferentLengths
+{
+	NSMutableArray *array = [NSMutableArray arrayWithObjects: @"a", @"b", @"c", @"d", nil];
+	NSArray *insert = [NSArray arrayWithObjects: @"x", @"y", nil];
+	NSArray *expected = [NSArray arrayWithObjects: @"a", @"x", @"y", @"c", @"d", nil];
+	[array replaceObjectsInRange:NSMakeRange(1, 1) withObjectsFromArray:insert];
+	XCTAssertEqualObjects(array, expected, @"longer replacement");
+
+	[array replaceObjectsInRange:NSMakeRange(1, 2)
+		withObjectsFromArray:[NSArray arrayWithObject:@"b"]];
+	expected = [NSArray arrayWithObjects: @"a", @"b", @"c", @"d", nil];
+	XCTAssertEqualObjects(array, expected, @"shorter replacement");
+}
+
+- (void) testReplaceEmptyRanges
+{
+	NSMutableArray *array = [NSMutableArray arrayWithObjects: @"a", @"b", @"c", nil];
+	NSArray *expected = [NSArray arrayWithObjects: @"a", @"x", @"b", @"c", nil];
+	[array replaceObjectsInRange:NSMakeRange(1, 0)
+		withObjectsFromArray:[NSArray arrayWithObject:@"x"]];
+	XCTAssertEqualObjects(array, expected, @"insert into empty range");
+
+	[array replaceObjectsInRange:NSMakeRange(1, 2)
+		withObjectsFromArray:[NSArray array]];
+	expected = [NSArray arrayWithObjects: @"a", @"c", nil];
+	XCTAssertEqualObjects(array, expected, @"remove using empty source");
+
+	[array replaceObjectsInRange:NSMakeRange(2, 0) withObjectsFromArray:[NSArray array]];
+	XCTAssertEqualObjects(array, expected, @"empty replacement at end");
+}
+
+- (void) testReplaceRangeFromSelf
+{
+	NSMutableArray *array = [NSMutableArray arrayWithObjects: @"a", @"b", @"c", @"d", nil];
+	NSArray *expected = [NSArray arrayWithObjects: @"a", @"a", @"b", @"c", @"d", @"d", nil];
+	[array replaceObjectsInRange:NSMakeRange(1, 2) withObjectsFromArray:array];
+	XCTAssertEqualObjects(array, expected, @"replace from original contents");
+
+	array = [NSMutableArray arrayWithObjects: @"a", @"b", @"c", @"d", nil];
+	[array replaceObjectsInRange:NSMakeRange(0, 1)
+		withObjectsFromArray:array range:NSMakeRange(1, 2)];
+	expected = [NSArray arrayWithObjects: @"b", @"c", @"b", @"c", @"d", nil];
+	XCTAssertEqualObjects(array, expected, @"replace from overlapping source range");
+}
+
 @end
 
 #endif
