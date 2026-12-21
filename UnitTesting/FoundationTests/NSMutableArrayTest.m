@@ -200,6 +200,50 @@ static BOOL arrayDesignatedInitializerCalled;
 	XCTAssertEqualObjects(array, [NSArray arrayWithObject:@"a"], @"empty mutable factory");
 }
 
+- (void) testArrayAddition
+{
+	NSObject *object = [[[NSObject alloc] init] autorelease];
+	NSMutableArray *source = [NSMutableArray arrayWithObjects:object, @"a", nil];
+	NSArray *expected = [NSArray arrayWithObjects:object, @"a", @"b", nil];
+	NSArray *result = [source arrayByAddingObject:@"b"];
+	NSArray *joined = [source arrayByAddingObjectsFromArray:[NSArray arrayWithObject:@"b"]];
+	NSArray *doubled = [source arrayByAddingObjectsFromArray:source];
+
+	XCTAssertEqualObjects(result, expected, @"append object");
+	XCTAssertEqualObjects(joined, expected, @"append array");
+	XCTAssertEqualObjects(doubled, ([NSArray arrayWithObjects:object, @"a", object, @"a", nil]),
+		@"append own contents");
+	XCTAssertFalse([result isKindOfClass:[NSMutableArray class]], @"immutable result");
+	XCTAssertEqualObjects([source arrayByAddingObjectsFromArray:[NSArray array]], source,
+		@"append empty array");
+	XCTAssertEqualObjects([[NSArray array] arrayByAddingObjectsFromArray:source], source,
+		@"append to empty array");
+	XCTAssertEqual([[[NSArray array] arrayByAddingObjectsFromArray:[NSArray array]] count],
+		(NSUInteger) 0, @"two empty arrays");
+	XCTAssertThrowsSpecificNamed([source arrayByAddingObject:nil],
+		NSException, NSInvalidArgumentException, @"reject nil object");
+	[source removeAllObjects];
+	XCTAssertEqualObjects(result, expected, @"independent result after source mutation");
+	XCTAssertEqualObjects(joined, expected, @"independent joined array");
+}
+
+- (void) testLargeArrayAddition
+{
+	NSMutableArray *source = [NSMutableArray arrayWithCapacity:32768];
+	NSArray *result, *doubled;
+	NSUInteger i;
+	for (i = 0; i < 32768; i++)
+		[source addObject:@"a"];
+	result = [source arrayByAddingObject:@"end"];
+	doubled = [source arrayByAddingObjectsFromArray:source];
+	XCTAssertEqual([result count], (NSUInteger) 32769, @"large append count");
+	XCTAssertEqual([doubled count], (NSUInteger) 65536, @"large join count");
+	XCTAssertEqualObjects([result objectAtIndex:32767], @"a", @"last original object");
+	XCTAssertEqualObjects([result lastObject], @"end", @"appended object");
+	XCTAssertEqualObjects([doubled lastObject], @"a", @"last joined object");
+	XCTAssertEqual([source count], (NSUInteger) 32768, @"source unchanged");
+}
+
 @end
 
 @interface ArrayRangeTest : XCTestCase

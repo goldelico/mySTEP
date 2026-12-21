@@ -469,26 +469,51 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 	return [[__mutableArrayClass alloc] initWithArray:self];
 }
 
+- (NSArray*) _arrayByAddingObject:(id)anObject orArray:(NSArray*)anotherArray
+{
+	NSUInteger extra = anObject ? 1 : [anotherArray count];
+	NSUInteger count;
+	NSArray *array;
+
+	if (_count > maxArrayCapacity || extra > maxArrayCapacity - _count)
+		[NSException raise:NSMallocException format:@"NSArray size overflow"];
+
+	count = _count + extra;
+	array = [[[NSArray alloc] init] autorelease];
+	if (!count)
+		return array;
+
+	if (!(array->_contents = objc_malloc(count * sizeof(id))))
+		[NSException raise:NSMallocException format:@"Unable to allocate NSArray contents"];
+
+	// Fill the result buffer directly. Its count tracks only retained objects.
+	if (_count)
+		[self getObjects:array->_contents];
+	if (anObject)
+		array->_contents[_count] = anObject;
+	else if (extra)
+		[anotherArray getObjects:array->_contents + _count];
+
+	while (array->_count < count)
+		{
+		id object = [array->_contents[array->_count] retain];
+		if (!object)
+			[NSException raise:NSInvalidArgumentException format:@"NSArray: Tried to add nil"];
+		array->_contents[array->_count++] = object;
+		}
+	return array;
+}
+
 - (NSArray*) arrayByAddingObject:(id)anObject
 {
-	NSUInteger c = _count + 1;
-	id objects[c];
-
-	[self getObjects: objects];
-	objects[_count] = anObject;
-
-	return [[[NSArray alloc] initWithObjects:objects count: c] autorelease];
+	if (!anObject)
+		[NSException raise:NSInvalidArgumentException format:@"NSArray: Tried to add nil"];
+	return [self _arrayByAddingObject:anObject orArray:nil];
 }
 
 - (NSArray*) arrayByAddingObjectsFromArray:(NSArray*)anotherArray
 {
-	NSUInteger c = _count + [anotherArray count];
-	id objects[c];
-
-	[self getObjects: objects];
-	[anotherArray getObjects: &objects[_count]];
-
-	return [NSArray arrayWithObjects: objects count: c];
+	return [self _arrayByAddingObject:nil orArray:anotherArray];
 }
 
 - (void) getObjects:(id*)aBuffer
