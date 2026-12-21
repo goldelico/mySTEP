@@ -20,6 +20,9 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <stdlib.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 
 extern void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv);
 
@@ -92,6 +95,17 @@ struct thread_state
 
 static pthread_key_t threadKey;
 static pthread_once_t threadKeyOnce = PTHREAD_ONCE_INIT;
+
+// The main thread object is also valid before that thread enters Foundation.
+#if defined(__linux__) || defined(__APPLE__)
+static NSThread *mainThread = nil;
+static pthread_once_t mainThreadOnce = PTHREAD_ONCE_INIT;
+
+static void createMainThread(void)
+{
+	mainThread = [NSThread new];
+}
+#endif
 
 @interface NSThread (ThreadCleanup)
 - (void) _finishThread;
@@ -176,13 +190,43 @@ NSThread *__NSCurrentThread(void)
 {
 	struct thread_state *state = getThreadState();
 	if(!state)
-		state = registerThread([NSThread new]);
+		state = registerThread([NSThread isMainThread] ?
+			[[NSThread mainThread] retain] : [NSThread new]);
 	return state->thread;
 }
 
 @implementation NSThread
 
 + (NSThread *) currentThread		{ return __NSCurrentThread(); }
+
++ (BOOL) isMainThread
+{
+#ifdef __linux__
+	return syscall(SYS_gettid) == getpid();
+#elif defined(__APPLE__)
+	return pthread_main_np() != 0;
+#else
+	// No native main-thread identification on this platform yet.
+	return NO;
+#endif
+}
+
++ (NSThread *) mainThread
+{
+#if defined(__linux__) || defined(__APPLE__)
+	if(pthread_once(&mainThreadOnce, createMainThread) != 0)
+		abort();
+	return mainThread;
+#else
+	return nil;
+#endif
+}
+
+- (BOOL) isMainThread
+{
+	return self == [NSThread mainThread];
+}
+
 + (BOOL) isMultiThreaded
 {
 	// Once true, no TLS lookup or registration is needed for this query.

@@ -620,6 +620,24 @@ static void waitManagedThreadFlag(struct managed_thread_test *test, BOOL *flag)
 
 @end
 
+struct main_thread_test
+{
+	NSThread *mainThread;
+	BOOL valid;
+};
+
+static void *mainThreadTest(void *arg)
+{
+	struct main_thread_test *test = arg;
+	// Merely asking for the main thread must not adopt the worker as it.
+	test->mainThread = [NSThread mainThread];
+	NSThread *current = [NSThread currentThread];
+	test->valid = current != nil && current != test->mainThread &&
+		![NSThread isMainThread] && ![current isMainThread] &&
+		[test->mainThread isMainThread];
+	return NULL;
+}
+
 struct run_loop_thread_test
 {
 	NSRunLoop *loop;
@@ -779,6 +797,26 @@ static void *runLoopThreadTest(void *arg)
 		[argument release];
 		[self verifyThreadTest:&test.native mainThread:mainThread pool:mainPool];
 		}
+}
+
+- (void) testMainThreadIdentity
+{
+	struct main_thread_test test = { 0 };
+	pthread_t worker;
+	int rc = pthread_create(&worker, NULL, mainThreadTest, &test);
+	XCTAssertEqual(rc, 0, @"pthread_create");
+	if(rc != 0)
+		return;
+	if(pthread_join(worker, NULL) != 0)
+		abort();
+
+	NSThread *main = [NSThread mainThread];
+	XCTAssertNotNil(main, @"main thread missing");
+	XCTAssertTrue(main == test.mainThread, @"main thread identity changed");
+	XCTAssertTrue(main == [NSThread currentThread], @"wrong main thread object");
+	XCTAssertTrue([NSThread isMainThread] && [main isMainThread],
+		@"main thread not recognized");
+	XCTAssertTrue(test.valid, @"worker confused with main thread");
 }
 
 - (void) testRunLoopIdentity

@@ -33,10 +33,6 @@
 #include <sys/types.h>
 #include <pthread.h>
 #include <stdlib.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
 
 //*****************************************************************************
 //
@@ -300,15 +296,9 @@ static void createMainRunLoop(void)
 	NSRunLoop *loop = [dictionary objectForKey:key];
 	if(!loop)
 		{
-		// Identify the main thread only on the first lookup.
-#ifdef __linux__
-		if(syscall(SYS_gettid) == getpid())
+		if([NSThread isMainThread])
 			loop = [[NSRunLoop mainRunLoop] retain];
-#elif defined(__APPLE__)
-		if(pthread_main_np())
-			loop = [[NSRunLoop mainRunLoop] retain];
-#endif
-		if(!loop)
+		else
 			loop = [NSRunLoop new];
 		[dictionary setObject:loop forKey:key];
 		[loop release];
