@@ -166,6 +166,37 @@
 	[obj release];
 }
 
+
+- (void) testAllocationCount
+{
+	Class aClass = [AllocationTestObject class];
+	NSUInteger before = __NSAllocatedObjects;
+	id obj = NSAllocateObject(aClass, 0, NSDefaultMallocZone());
+	NSUInteger afterAlloc = __NSAllocatedObjects;
+	id copy = obj ? NSCopyObject(obj, 0, NSDefaultMallocZone()) : nil;
+	NSUInteger afterCopy = __NSAllocatedObjects;
+	BOOL allocated = obj != nil, copied = copy != nil;
+	NSUInteger afterCopyRelease, afterRelease, afterOverflow;
+	id failed;
+
+	[copy release];
+	afterCopyRelease = __NSAllocatedObjects;
+	[obj release];
+	afterRelease = __NSAllocatedObjects;
+	failed = NSAllocateObject(aClass, (NSUInteger) -1, NSDefaultMallocZone());
+	afterOverflow = __NSAllocatedObjects;
+
+	// Take all snapshots before assertions can allocate temporary objects.
+	XCTAssertTrue(allocated, @"allocation failed");
+	XCTAssertTrue(copied, @"copy failed");
+	XCTAssertEqual(afterAlloc, before + 1, @"allocation count");
+	XCTAssertEqual(afterCopy, before + 2, @"copy count");
+	XCTAssertEqual(afterCopyRelease, before + 1, @"copy release count");
+	XCTAssertEqual(afterRelease, before, @"release count");
+	XCTAssertTrue(failed == nil, @"overflow allocation must fail");
+	XCTAssertEqual(afterOverflow, before, @"rejected allocation count");
+}
+
 @end
 #endif
 

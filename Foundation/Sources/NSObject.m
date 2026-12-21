@@ -92,6 +92,7 @@ NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 			memset (newobject, 0, size);
 			newobject = (id)&((_object_layout)newobject)[1];
 			object_setClass(newobject, aClass);	// install class pointer
+			__NSAllocatedObjects++;	// one more
 #if 0
 			fprintf(stderr, "NSAllocateObject(%lu) -> %p [%s alloc]\n", size, &((_object_layout)newobject)[1], class_getName(aClass));
 #endif
@@ -99,7 +100,6 @@ NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 #if 0
 		fprintf(stderr, "%p [%s alloc:%lu]\n", newobject, class_getName(aClass), size);
 #endif
-		__NSAllocatedObjects++;	// one more
 		}
 	return newobject;
 }
