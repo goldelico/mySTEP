@@ -78,7 +78,12 @@ NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 #endif
 	if (class_isMetaClass(object_getClass(aClass)))
 		{
-		NSUInteger size = sizeof(*((_object_layout) NULL)) + class_getInstanceSize(aClass) + extra;
+		NSUInteger size = sizeof(*((_object_layout) NULL));
+		size_t instanceSize = class_getInstanceSize(aClass);
+		const NSUInteger maxSize = (NSUInteger) -1;
+		if (instanceSize > maxSize - size || extra > maxSize - size - instanceSize)
+			return nil;
+		size += instanceSize + extra;
 		if ((newobject = NSZoneMalloc(zone, size)) != nil)
 			{
 			__NSCountAllocate(aClass);

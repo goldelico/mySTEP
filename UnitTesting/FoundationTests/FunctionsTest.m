@@ -60,6 +60,16 @@
 		}
 }
 
+- (void) testAllocationOverflow
+{
+	NSUInteger maxSize = (NSUInteger) -1;
+	NSUInteger instanceSize = class_getInstanceSize([AllocationTestObject class]);
+	XCTAssertTrue(NSAllocateObject([AllocationTestObject class], maxSize, NSDefaultMallocZone()) == nil,
+		@"overflow from extra storage");
+	XCTAssertTrue(NSAllocateObject([AllocationTestObject class], maxSize - instanceSize, NSDefaultMallocZone()) == nil,
+		@"allocation size must also include the header");
+}
+
 @end
 #endif
 
