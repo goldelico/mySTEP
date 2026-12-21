@@ -91,6 +91,22 @@
 
 #ifdef __mySTEP__
 
+// Verify that the variadic constructor uses the designated initializer.
+static BOOL arrayDesignatedInitializerCalled;
+
+@interface VariadicTestArray : NSMutableArray
+@end
+
+@implementation VariadicTestArray
+
+- (id) initWithObjects:(id *)objects count:(NSUInteger)count
+{
+	arrayDesignatedInitializerCalled = YES;
+	return [super initWithObjects:objects count:count];
+}
+
+@end
+
 @interface ArrayAllocationTest : XCTestCase
 @end
 
@@ -141,6 +157,47 @@
 	for(i=0; i<128; i++)
 		XCTAssertEqualObjects([append objectAtIndex:i],
 			[insert objectAtIndex:127-i], @"growth damaged array contents");
+}
+
+- (void) testVariadicInitialization
+{
+	NSArray *expected = [NSArray arrayWithObjects: @"a", @"b", nil];
+	NSArray *array = [[[NSArray alloc] initWithObjects:@"a", @"b", nil] autorelease];
+	XCTAssertEqualObjects(array, expected, @"variadic immutable initializer");
+	XCTAssertEqual([[NSArray arrayWithObjects:nil] count], (NSUInteger) 0,
+		@"empty variadic factory");
+	array = [[[NSArray alloc] initWithObjects:nil] autorelease];
+	XCTAssertEqual([array count], (NSUInteger) 0, @"empty variadic initializer");
+
+	arrayDesignatedInitializerCalled = NO;
+	array = [[[VariadicTestArray alloc] initWithObjects:@"a", @"b", nil] autorelease];
+	XCTAssertTrue(arrayDesignatedInitializerCalled, @"must dispatch to designated initializer");
+	XCTAssertEqualObjects(array, expected, @"subclass initializer contents");
+
+	array = [NSArray arrayWithObjects:@"0", @"1", @"2", @"3", @"4", @"5", @"6", @"7",
+		@"8", @"9", @"10", @"11", @"12", @"13", @"14", @"15", @"16", nil];
+	XCTAssertEqual([array count], (NSUInteger) 17, @"variadic heap buffer");
+	XCTAssertEqualObjects([array lastObject], @"16", @"last variadic argument");
+	expected = array;
+	array = [[[NSArray alloc] initWithObjects:@"0", @"1", @"2", @"3", @"4", @"5", @"6", @"7",
+		@"8", @"9", @"10", @"11", @"12", @"13", @"14", @"15", @"16", nil] autorelease];
+	XCTAssertEqualObjects(array, expected, @"variadic initializer with heap buffer");
+}
+
+- (void) testVariadicMutableGrowth
+{
+	NSMutableArray *array = [[[NSMutableArray alloc] initWithObjects:@"a", @"b", nil] autorelease];
+	NSArray *expected = [NSArray arrayWithObjects: @"a", @"x", @"b", @"c", nil];
+	[array insertObject:@"x" atIndex:1];
+	[array addObject:@"c"];
+	XCTAssertEqualObjects(array, expected, @"mutable variadic initializer and growth");
+
+	array = [[[NSMutableArray alloc] initWithObjects:nil] autorelease];
+	[array insertObject:@"a" atIndex:0];
+	XCTAssertEqualObjects(array, [NSArray arrayWithObject:@"a"], @"empty mutable initializer");
+	array = [NSMutableArray arrayWithObjects:nil];
+	[array addObject:@"a"];
+	XCTAssertEqualObjects(array, [NSArray arrayWithObject:@"a"], @"empty mutable factory");
 }
 
 @end

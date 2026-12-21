@@ -202,24 +202,32 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 + (id) arrayWithObjects: (id) firstObject, ...
 {
-	id obj, *k, array;
+	id obj, small[16], *k = small, array = nil;
 	va_list va;
 	NSUInteger count;
 
 	va_start(va, firstObject);
-	for (count = 1, obj = firstObject; obj; obj = va_arg(va, id), count++);
+	for (count = 0, obj = firstObject; obj && count < maxArrayCapacity; obj = va_arg(va, id), count++);
 	va_end(va);
 
-	if (!OBJC_MALLOC(k, id, count))
-		[NSException raise: NSMallocException format:@"malloc failed in NSArray -initWithObjects:"];
+	if (obj || (count > sizeof(small) / sizeof(small[0]) &&
+		!(k = objc_malloc(count * sizeof(id)))))
+		[NSException raise: NSMallocException format:@"Unable to allocate NSArray arguments"];
 
 	va_start(va, firstObject);
 	for (count = 0, obj = firstObject; obj; obj = va_arg(va, id))
 		k[count++] = obj;
 	va_end(va);
 
-	array = [(NSArray *)[self alloc] initWithObjects:k count:count];
+	if (k == small)
+		return [[(NSArray *)[self alloc] initWithObjects:k count:count] autorelease];
 
+	NS_DURING
+		array = [(NSArray *)[self alloc] initWithObjects:k count:count];
+	NS_HANDLER
+		objc_free(k);
+		[localException raise];
+	NS_ENDHANDLER
 	objc_free(k);
 
 	return [array autorelease];
@@ -227,24 +235,38 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 - (id) initWithObjects:(id) firstObject, ...
 {
-	id obj;
+	id obj, small[16], *k = small, array = nil;
 	va_list va;
 	NSUInteger count;
 
 	va_start(va, firstObject);
-	for (count = 1, obj = firstObject; obj; obj = va_arg(va, id), count++);
+	for (count = 0, obj = firstObject; obj && count < maxArrayCapacity; obj = va_arg(va, id), count++);
 	va_end(va);
 
-	// use OBJC_MALLOC?
-	if ((_contents = objc_malloc(sizeof(id) * count)) == 0)
-		[NSException raise: NSMallocException format:@"malloc failed in NSArray -initWithObjects:"];
+	if (obj || (count > sizeof(small) / sizeof(small[0]) &&
+		!(k = objc_malloc(count * sizeof(id)))))
+		{
+		[self release];
+		[NSException raise: NSMallocException format:@"Unable to allocate NSArray arguments"];
+		}
 
 	va_start(va, firstObject);
-	for (_count = 0, obj = firstObject; obj; obj = va_arg(va, id))
-		_contents[_count++] = [obj retain];
+	for (count = 0, obj = firstObject; obj; obj = va_arg(va, id))
+		k[count++] = obj;
 	va_end(va);
 
-	return self;
+	if (k == small)
+		return [self initWithObjects:k count:count];
+
+	NS_DURING
+		array = [self initWithObjects:k count:count];
+	NS_HANDLER
+		objc_free(k);
+		[localException raise];
+	NS_ENDHANDLER
+	objc_free(k);
+
+	return array;
 }
 
 - (id) initWithContentsOfFile:(NSString*)fileName
