@@ -18,6 +18,8 @@
 #import <Foundation/NSNotification.h>
 
 #include <unistd.h>
+#include <pthread.h>
+#include <stdlib.h>
 
 extern void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv);
 
@@ -32,25 +34,99 @@ typedef enum _NSThreadPriority
 } NSThreadPriority;
 
 
+// Keep Foundation thread identity independent of libobjc's user data.
+// The TLS state owns one reference to the NSThread object.
+struct thread_state
+{
+	NSThread *thread;
+	BOOL runtimeManaged;
+	NSThread *launcher;
+};
+
+static pthread_key_t threadKey;
+static pthread_once_t threadKeyOnce = PTHREAD_ONCE_INIT;
+
+@interface NSThread (ThreadCleanup)
+- (void) _finishThread;
+@end
+
+static void setThreadState(struct thread_state *state)
+{
+	if(pthread_setspecific(threadKey, state) != 0)
+		abort();
+}
+
+static void destroyThreadState(void *data)
+{
+	struct thread_state *state = data;
+	// POSIX clears the key before invoking its destructor. Pool and
+	// dictionary cleanup may themselves call currentThread.
+	setThreadState(state);
+	[state->launcher release];
+	[state->thread _finishThread];
+	[state->thread release];
+	setThreadState(NULL);
+	free(state);
+}
+
+static void createThreadKey(void)
+{
+	if(pthread_key_create(&threadKey, destroyThreadState) != 0)
+		abort();
+}
+
+static struct thread_state *getThreadState(void)
+{
+	if(pthread_once(&threadKeyOnce, createThreadKey) != 0)
+		abort();
+	return pthread_getspecific(threadKey);
+}
+
+static struct thread_state *registerThread(NSThread *thread)
+{
+	struct thread_state *state = calloc(1, sizeof(*state));
+	if(!state)
+		abort();
+	state->thread = thread;
+	setThreadState(state);
+	return state;
+}
+
+NSThread *__NSCurrentThread(void)
+{
+	struct thread_state *state = getThreadState();
+	if(!state)
+		state = registerThread([NSThread new]);
+	return state->thread;
+}
+
 @implementation NSThread
 
-+ (NSThread *) currentThread		{ return (id) objc_thread_get_data(); }
++ (NSThread *) currentThread		{ return __NSCurrentThread(); }
 + (BOOL) isMultiThreaded			{ return __hasEverBeenMultiThreaded; }
 
 - (void) _gsThreadDetach:(id)anArgument
 {
+	struct thread_state *state = getThreadState();
 #ifndef __APPLE__
 	id (*imp)(id,SEL,id);
-	#endif
+#endif
 
-	objc_thread_set_data(self);
-	_autorelease_vars.current_pool = [NSAutoreleasePool new];
+	if(!state)
+		state = registerThread(self);
+	else
+		state->launcher = self; // a runtime hook already adopted this thread
+	state->runtimeManaged = YES;
+	[NSAutoreleasePool new];
 #ifndef __APPLE__
 	if ((imp = (id(*)(id, SEL, id))objc_msg_lookup(_target, _selector)))
 		(*imp)(_target, _selector, anArgument);
 	else
 #endif
-		NSLog(@"Unable to call thread detach method");	// FIX ME exception
+		NSLog(@"Unable to call thread detach method"); // FIX ME exception
+
+	// Clean up before libobjc decrements its own live-thread count.
+	destroyThreadState(state);
 }
 
 + (void) detachNewThreadSelector:(SEL)aSelector
@@ -91,26 +167,47 @@ typedef enum _NSThreadPriority
 	// FIXME: use usleep() for sub-seconds precision
 }
 
-+ (void) exit											// Terminate thread
++ (void) exit
 {
-	NSThread *t = [NSThread currentThread];
-#if 0
-	NSLog(@"NSThread: __NSGlobalLock lock");
-#endif
-	[__NSGlobalLock lock];
-	[[NSNotificationCenter defaultCenter] postNotificationName:NSThreadWillExitNotification object:t];
-	[t release];										// Release thread obj
-	[__NSGlobalLock unlock];
+	NSThread *t = __NSCurrentThread();
+	struct thread_state *state = getThreadState();
+	BOOL runtimeManaged = state->runtimeManaged;
 
-	objc_thread_exit();									// Ask the runtime to
-}														// exit the thread
+	if(!t->_autorelease_vars.current_pool)
+		[NSAutoreleasePool new];
+	[[NSNotificationCenter defaultCenter] postNotificationName:NSThreadWillExitNotification object:t];
+	destroyThreadState(state);
+	if(runtimeManaged)
+		objc_thread_exit();
+	pthread_exit(NULL);
+}
+
+- (void) _drainThreadPools
+{
+	_autorelease_vars.thread_in_dealloc = YES;
+	while(_autorelease_vars.current_pool)
+		[_autorelease_vars.current_pool release];
+	__NSFreeAutoreleasePoolCache(&_autorelease_vars);
+}
+
+- (void) _finishThread
+{
+	// Clean up on the owning thread, even if an observer retains self.
+	[self _drainThreadPools];
+	while(_dictionary)
+		{
+		NSMutableDictionary *dictionary = _dictionary;
+		// Its contents may autorelease objects during deallocation.
+		[NSAutoreleasePool new];
+		_dictionary = nil;
+		[dictionary release];
+		[self _drainThreadPools];
+		}
+}
 
 - (void) dealloc
 {
-	_autorelease_vars.thread_in_dealloc = YES;
-	while((_autorelease_vars.current_pool))
-		[_autorelease_vars.current_pool release];
-	__NSFreeAutoreleasePoolCache(&_autorelease_vars);
+	[self _drainThreadPools];
 	[_dictionary release];
 	[super dealloc];
 }

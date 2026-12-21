@@ -51,7 +51,8 @@ static NSUInteger __poolCountThreshold = UINT_MAX;
 
 // access to thread variables belonging to NSAutoreleasePool.
 
-#define CURRENT_THREAD ((NSThread*)objc_thread_get_data())
+extern NSThread *__NSCurrentThread(void);
+#define CURRENT_THREAD (__NSCurrentThread())
 #define THREAD_VARS (&(CURRENT_THREAD->_autorelease_vars))
 
 // Functions for managing a per-thread cache of
@@ -121,27 +122,6 @@ void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv)
 }
 
 @implementation NSAutoreleasePool
-
-+ (void) initialize
-{
-#if 0
-	fprintf(stderr, "ARP +%p: +initialize class=%s\n", self, class_getName(self));
-	fprintf(stderr, "ARP: +class=%p class=%s\n", [NSAutoreleasePool class], class_getName([NSAutoreleasePool class]));
-#endif
-	if (self == [NSAutoreleasePool class])
-		{
-		NSThread *mt=[NSThread new];
-#if 0
-		fprintf(stderr, "ARP: main thread %p\n", mt);
-		fprintf(stderr, "  threadvars %p\n", &mt->_autorelease_vars);
-		fprintf(stderr, "  cache count %d\n", (&mt->_autorelease_vars)->pool_cache_count);
-#endif
-		objc_thread_set_data(mt);	// configure the main thread
-#if 0
-		fprintf(stderr, "ARP: current thread %p\n", objc_thread_get_data());
-#endif
-		}
-}
 
 + (id) allocWithZone:(NSZone *) z
 {

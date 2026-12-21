@@ -354,6 +354,114 @@ static NSUInteger poolDrainDeallocCount;
 	XCTAssertTrue(from->pool_cache_count > 0, @"cache did not recover");
 }
 
+
+@end
+
+struct native_thread_test
+{
+	NSThread *thread;
+	NSUInteger deallocations;
+	BOOL stable;
+	BOOL explicitExit;
+};
+
+@interface NativeThreadTestObject : NSObject
+{
+@public
+	struct native_thread_test *test;
+	BOOL spawn;
+}
+@end
+
+@implementation NativeThreadTestObject
+
+- (void) dealloc
+{
+	test->deallocations++;
+	if([NSThread currentThread] != test->thread)
+		test->stable = NO;
+	if(spawn)
+		{
+		NativeThreadTestObject *obj = [NativeThreadTestObject new];
+		obj->test = test;
+		[obj autorelease];
+		}
+	[super dealloc];
+}
+
+@end
+
+static void *nativeThreadTest(void *arg)
+{
+	struct native_thread_test *test = arg;
+	NSAutoreleasePool *pool = [NSAutoreleasePool new];
+	NSAutoreleasePool *child;
+	NativeThreadTestObject *obj;
+
+	// Creating a pool must work even before explicitly asking for NSThread.
+	test->thread = [[NSThread currentThread] retain];
+	test->stable = test->thread != nil;
+	child = [NSAutoreleasePool new];
+	obj = [NativeThreadTestObject new];
+	obj->test = test;
+	[obj autorelease];
+	[child release]; // leave an inactive pool in the cache
+
+	obj = [NativeThreadTestObject new];
+	obj->test = test;
+	[obj autorelease]; // leave the root pool active at exit
+	obj = [NativeThreadTestObject new];
+	obj->test = test;
+	obj->spawn = YES;
+	[[test->thread threadDictionary] setObject:obj forKey:@"NativeThreadTest"];
+	[obj release]; // dictionary owns this object
+
+	if([NSThread currentThread] != test->thread ||
+		test->thread->_autorelease_vars.current_pool != pool)
+		test->stable = NO;
+	if(test->explicitExit)
+		pthread_exit(NULL);
+	return NULL;
+}
+
+@interface NativeThreadTest : XCTestCase
+@end
+
+@implementation NativeThreadTest
+
+- (void) testNativeThreadLifecycle
+{
+	NSThread *mainThread = [NSThread currentThread];
+	NSAutoreleasePool *mainPool = mainThread->_autorelease_vars.current_pool;
+	unsigned pass;
+	for(pass=0; pass<2; pass++)
+		{
+		struct native_thread_test test = { 0 };
+		pthread_t thread;
+		int rc;
+		test.explicitExit = pass != 0;
+		rc = pthread_create(&thread, NULL, nativeThreadTest, &test);
+		XCTAssertEqual(rc, 0, @"pthread_create");
+		if(rc != 0)
+			return;
+		if(pthread_join(thread, NULL) != 0)
+			abort(); // the worker may still refer to the stack
+
+		XCTAssertTrue(test.stable, @"NSThread identity changed");
+		XCTAssertTrue(test.thread != mainThread, @"threads share an identity");
+		XCTAssertEqual(test.deallocations, (NSUInteger) 4,
+			@"active pool and dictionary objects must be released");
+		XCTAssertTrue(test.thread->_autorelease_vars.current_pool == nil,
+			@"active pool remained after exit");
+		XCTAssertTrue(test.thread->_autorelease_vars.pool_cache == NULL,
+			@"pool cache remained after exit");
+		XCTAssertTrue([NSThread currentThread] == mainThread &&
+			mainThread->_autorelease_vars.current_pool == mainPool,
+			@"worker changed main thread state");
+		[test.thread release];
+		}
+}
+
 @end
 
 #endif
