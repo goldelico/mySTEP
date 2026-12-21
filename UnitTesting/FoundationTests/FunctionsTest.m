@@ -14,6 +14,7 @@
 
 #ifdef __mySTEP__
 #include <pthread.h>
+#include <sys/time.h>
 
 @interface AllocationTestObject : NSObject
 {
@@ -357,12 +358,14 @@ static NSUInteger poolDrainDeallocCount;
 
 @end
 
+enum thread_exit_mode { ReturnFromThread, ExitWithPthread, ExitWithNSThread };
+
 struct native_thread_test
 {
 	NSThread *thread;
 	NSUInteger deallocations;
 	BOOL stable;
-	BOOL explicitExit;
+	enum thread_exit_mode exitMode;
 };
 
 @interface NativeThreadTestObject : NSObject
@@ -419,27 +422,91 @@ static void *nativeThreadTest(void *arg)
 	if([NSThread currentThread] != test->thread ||
 		test->thread->_autorelease_vars.current_pool != pool)
 		test->stable = NO;
-	if(test->explicitExit)
+	if(test->exitMode == ExitWithPthread)
 		pthread_exit(NULL);
+	if(test->exitMode == ExitWithNSThread)
+		{
+		[NSThread exit];
+		test->stable = NO; // exit must not return
+		}
 	return NULL;
 }
+
+// objc_thread_detach does not expose a joinable pthread handle. Use
+// a test-only TLS destructor to signal after Foundation's explicit cleanup.
+struct managed_thread_test
+{
+	struct native_thread_test native;
+	pthread_key_t key;
+	pthread_mutex_t lock;
+	pthread_cond_t condition;
+	BOOL done;
+};
+
+static void managedThreadFinished(void *arg)
+{
+	struct managed_thread_test *test = arg;
+	pthread_mutex_lock(&test->lock);
+	test->done = YES;
+	pthread_cond_signal(&test->condition);
+	pthread_mutex_unlock(&test->lock);
+}
+
+@interface ManagedThreadTestTarget : NSObject
+{
+@public
+	struct managed_thread_test *test;
+}
+- (void) run:(id)unused;
+@end
+
+@implementation ManagedThreadTestTarget
+
+- (void) run:(id)unused
+{
+	if(pthread_setspecific(test->key, test) != 0)
+		abort();
+	nativeThreadTest(&test->native);
+}
+
+@end
 
 @interface NativeThreadTest : XCTestCase
 @end
 
 @implementation NativeThreadTest
 
+- (void) verifyThreadTest:(struct native_thread_test *)test
+	mainThread:(NSThread *)mainThread pool:(NSAutoreleasePool *)mainPool
+{
+	XCTAssertTrue(test->stable, @"NSThread identity changed or exit returned");
+	XCTAssertNotNil(test->thread, @"thread was not registered");
+	if(!test->thread)
+		return;
+	XCTAssertTrue(test->thread != mainThread, @"threads share an identity");
+	XCTAssertEqual(test->deallocations, (NSUInteger) 4,
+		@"active pool and dictionary objects must be released");
+	XCTAssertTrue(test->thread->_autorelease_vars.current_pool == nil,
+		@"active pool remained after exit");
+	XCTAssertTrue(test->thread->_autorelease_vars.pool_cache == NULL,
+		@"pool cache remained after exit");
+	XCTAssertTrue([NSThread currentThread] == mainThread &&
+		mainThread->_autorelease_vars.current_pool == mainPool,
+		@"worker changed main thread state");
+	[test->thread release];
+}
+
 - (void) testNativeThreadLifecycle
 {
 	NSThread *mainThread = [NSThread currentThread];
 	NSAutoreleasePool *mainPool = mainThread->_autorelease_vars.current_pool;
 	unsigned pass;
-	for(pass=0; pass<2; pass++)
+	for(pass=0; pass<3; pass++)
 		{
 		struct native_thread_test test = { 0 };
 		pthread_t thread;
 		int rc;
-		test.explicitExit = pass != 0;
+		test.exitMode = (enum thread_exit_mode) pass;
 		rc = pthread_create(&thread, NULL, nativeThreadTest, &test);
 		XCTAssertEqual(rc, 0, @"pthread_create");
 		if(rc != 0)
@@ -447,18 +514,52 @@ static void *nativeThreadTest(void *arg)
 		if(pthread_join(thread, NULL) != 0)
 			abort(); // the worker may still refer to the stack
 
-		XCTAssertTrue(test.stable, @"NSThread identity changed");
-		XCTAssertTrue(test.thread != mainThread, @"threads share an identity");
-		XCTAssertEqual(test.deallocations, (NSUInteger) 4,
-			@"active pool and dictionary objects must be released");
-		XCTAssertTrue(test.thread->_autorelease_vars.current_pool == nil,
-			@"active pool remained after exit");
-		XCTAssertTrue(test.thread->_autorelease_vars.pool_cache == NULL,
-			@"pool cache remained after exit");
-		XCTAssertTrue([NSThread currentThread] == mainThread &&
-			mainThread->_autorelease_vars.current_pool == mainPool,
-			@"worker changed main thread state");
-		[test.thread release];
+		[self verifyThreadTest:&test mainThread:mainThread pool:mainPool];
+		}
+}
+
+- (void) testManagedThreadLifecycle
+{
+	NSThread *mainThread = [NSThread currentThread];
+	NSAutoreleasePool *mainPool = mainThread->_autorelease_vars.current_pool;
+	unsigned pass;
+	for(pass=0; pass<2; pass++)
+		{
+		struct managed_thread_test test = { 0 };
+		ManagedThreadTestTarget *target = [ManagedThreadTestTarget new];
+		struct timeval now;
+		struct timespec deadline;
+		int rc;
+
+		test.native.exitMode = pass ? ExitWithNSThread : ReturnFromThread;
+		if(pthread_key_create(&test.key, managedThreadFinished) != 0 ||
+			pthread_mutex_init(&test.lock, NULL) != 0 ||
+			pthread_cond_init(&test.condition, NULL) != 0)
+			abort();
+
+		target->test = &test;
+		[NSThread detachNewThreadSelector:@selector(run:) toTarget:target withObject:nil];
+
+		gettimeofday(&now, NULL);
+		deadline.tv_sec = now.tv_sec + 10;
+		deadline.tv_nsec = now.tv_usec * 1000;
+		pthread_mutex_lock(&test.lock);
+		while(!test.done)
+			{
+			rc = pthread_cond_timedwait(&test.condition, &test.lock, &deadline);
+			if(rc != 0 && !test.done)
+				{
+				fprintf(stderr, "managed thread did not finish: %d\n", rc);
+				abort(); // the detached worker may still use the stack
+				}
+			}
+		pthread_mutex_unlock(&test.lock);
+
+		pthread_key_delete(test.key);
+		pthread_cond_destroy(&test.condition);
+		pthread_mutex_destroy(&test.lock);
+		[self verifyThreadTest:&test.native mainThread:mainThread pool:mainPool];
+		[target release];
 		}
 }
 
