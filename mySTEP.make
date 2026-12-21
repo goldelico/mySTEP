@@ -196,12 +196,12 @@ DPKG := $(shell sh -c 'PATH=$$PATH:/usr/local/QuantumSTEP/usr/bin; which dpkg')
 
 ifeq ($(DEBIAN_PACKAGE_NAME),)
 ifeq ($(WRAPPER_EXTENSION),)
-DEBIAN_PACKAGE_NAME := $(shell echo "QuantumSTEP-$(PRODUCT_NAME)" | tr "[:upper:]" "[:lower:]")
+DEBIAN_PACKAGE_NAME := QuantumSTEP-$(PRODUCT_NAME)
 else
-DEBIAN_PACKAGE_NAME := $(shell echo "QuantumSTEP-$(PRODUCT_NAME)-$(WRAPPER_EXTENSION)" | tr "[:upper:]" "[:lower:]")
+DEBIAN_PACKAGE_NAME := QuantumSTEP-$(PRODUCT_NAME)-$(WRAPPER_EXTENSION)
 endif
 endif
-DEBIAN_PACKAGE_NAME := $(shell echo $(DEBIAN_PACKAGE_NAME) | tr '_' '-')
+DEBIAN_PACKAGE_NAME := $(shell echo $(DEBIAN_PACKAGE_NAME) | tr '_' '-' | tr "[:upper:]" "[:lower:]")
 ifeq ($(shell echo "$(DEBIAN_PACKAGE_NAME)" | grep -E "^[-+.a-z0-9]+$$"),)
   $(error ERROR: $(DEBIAN_PACKAGE_NAME) contains invalid characters. Only a-z and 0-9 and + - or . are allowed.)
 endif
@@ -246,9 +246,8 @@ ifeq ($(DEBIAN_RELEASE),)
 DEBIAN_RELEASE := staging
 endif
 ifeq ($(DEBIAN_AREA),)
-DEBIAN_AREA=$(shell echo "$(DEBIAN_SECTION)" | fgrep / | cut -d '/' -f 1)
+DEBIAN_AREA := $(shell printf '%s\n' "$(DEBIAN_SECTION)" | cut -s -d'/' -f1)
 ifeq ($(DEBIAN_AREA),)
-# contrib?
 DEBIAN_AREA := main
 endif
 endif
@@ -623,6 +622,7 @@ build_architectures:
 	@echo build_architectures
 	@echo PATH: $(PATH)
 	# DEBIAN_RELEASE: $(DEBIAN_RELEASE)
+	# DEBIAN_SECTION: $(DEBIAN_SECTION)
 	# DEBIAN_AREA: $(DEBIAN_AREA)
 	# DEBIAN_PACKAGE_VERSION: $(DEBIAN_PACKAGE_VERSION)
 	# DEBIAN_PACKAGE_NAME: $(DEBIAN_PACKAGE_NAME)
