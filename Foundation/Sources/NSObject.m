@@ -79,11 +79,6 @@ NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 	if (class_isMetaClass(object_getClass(aClass)))
 		{
 		NSUInteger size = sizeof(*((_object_layout) NULL)) + class_getInstanceSize(aClass) + extra;
-#if 1
-		// FIXME: retain the safety margin until object alignment and
-		// allocation sizes have been verified across architectures.
-		size += 16;
-#endif
 		if ((newobject = NSZoneMalloc(zone, size)) != nil)
 			{
 			__NSCountAllocate(aClass);
