@@ -24,9 +24,52 @@
 extern void __NSFreeAutoreleasePoolCache(struct autorelease_thread_vars *tv);
 
 // Class variables
-static BOOL __hasEverBeenMultiThreaded = NO;
+static unsigned int __hasEverBeenMultiThreaded = NO;
 static BOOL hasRegisteredThread = NO;
 static pthread_mutex_t threadStatusLock = PTHREAD_MUTEX_INITIALIZER;
+
+// Use a lock-free flag where the compiler supports it, without libatomic.
+#if __GCC_ATOMIC_INT_LOCK_FREE == 2
+#define THREAD_STATUS_ATOMIC 1
+#elif defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4)
+#define THREAD_STATUS_SYNC 1
+#endif
+
+// In the fallback these two helpers require threadStatusLock.
+static BOOL readThreadStatusLocked(void)
+{
+#if defined(THREAD_STATUS_ATOMIC)
+	return __atomic_load_n(&__hasEverBeenMultiThreaded, __ATOMIC_ACQUIRE);
+#elif defined(THREAD_STATUS_SYNC)
+	return __sync_val_compare_and_swap(&__hasEverBeenMultiThreaded, NO, NO);
+#else
+	return __hasEverBeenMultiThreaded;
+#endif
+}
+
+static void setThreadStatusLocked(void)
+{
+#if defined(THREAD_STATUS_ATOMIC)
+	__atomic_store_n(&__hasEverBeenMultiThreaded, YES, __ATOMIC_RELEASE);
+#elif defined(THREAD_STATUS_SYNC)
+	__sync_val_compare_and_swap(&__hasEverBeenMultiThreaded, NO, YES);
+#else
+	__hasEverBeenMultiThreaded = YES;
+#endif
+}
+
+static BOOL readThreadStatus(void)
+{
+#if defined(THREAD_STATUS_ATOMIC) || defined(THREAD_STATUS_SYNC)
+	return readThreadStatusLocked();
+#else
+	BOOL result;
+	pthread_mutex_lock(&threadStatusLock);
+	result = readThreadStatusLocked();
+	pthread_mutex_unlock(&threadStatusLock);
+	return result;
+#endif
+}
 
 typedef enum _NSThreadPriority
 {
@@ -98,9 +141,9 @@ static void noteThreadActivity(BOOL launching)
 {
 	BOOL notify;
 	pthread_mutex_lock(&threadStatusLock);
-	notify = !__hasEverBeenMultiThreaded && (launching || hasRegisteredThread);
+	notify = !readThreadStatusLocked() && (launching || hasRegisteredThread);
 	if(notify)
-		__hasEverBeenMultiThreaded = YES;
+		setThreadStatusLocked();
 	if(!launching)
 		hasRegisteredThread = YES;
 	pthread_mutex_unlock(&threadStatusLock);
@@ -142,12 +185,11 @@ NSThread *__NSCurrentThread(void)
 + (NSThread *) currentThread		{ return __NSCurrentThread(); }
 + (BOOL) isMultiThreaded
 {
-	BOOL result;
-	__NSCurrentThread(); // also adopt callers from native threads
-	pthread_mutex_lock(&threadStatusLock);
-	result = __hasEverBeenMultiThreaded;
-	pthread_mutex_unlock(&threadStatusLock);
-	return result;
+	// Once true, no TLS lookup or registration is needed for this query.
+	if(readThreadStatus())
+		return YES;
+	__NSCurrentThread(); // an unregistered caller may cause the transition
+	return readThreadStatus();
 }
 
 - (void) _gsThreadDetach:(id)anArgument
