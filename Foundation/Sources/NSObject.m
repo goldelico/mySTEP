@@ -74,14 +74,14 @@ NSObject *NSAllocateObject(Class aClass, NSUInteger extra, NSZone *zone)
 	fprintf(stderr, "  object_getClass = %p\n", object_getClass(aClass));
 	fprintf(stderr, "  class_isMetaClass(object_getClass) = %d\n", class_isMetaClass(object_getClass(aClass)));
 	fprintf(stderr, "  class_getInstanceSize = %ld\n", class_getInstanceSize(aClass));
-	fprintf(stderr, "  sizeof(_object_layout) = %ld\n", sizeof(_object_layout));
+	fprintf(stderr, "  sizeof(*((_object_layout) NULL)) = %lu\n", (unsigned long) sizeof(*((_object_layout) NULL)));
 #endif
 	if (class_isMetaClass(object_getClass(aClass)))
 		{
-		NSUInteger size = sizeof(_object_layout) + class_getInstanceSize(aClass) + extra;
+		NSUInteger size = sizeof(*((_object_layout) NULL)) + class_getInstanceSize(aClass) + extra;
 #if 1
-		// FIXME: this is a hack - there is a mismatch between sizeof(_object_layout) and what is really needed
-		// so let's waste a little memory until we find out how much we really need to allocate
+		// FIXME: retain the safety margin until object alignment and
+		// allocation sizes have been verified across architectures.
 		size += 16;
 #endif
 		if ((newobject = NSZoneMalloc(zone, size)) != nil)

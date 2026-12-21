@@ -12,6 +12,57 @@
 #define sel_isEqual(A, B) ((A) == (B))
 #endif
 
+#ifdef __mySTEP__
+@interface AllocationTestObject : NSObject
+{
+@public
+	double value;
+}
+@end
+
+@implementation AllocationTestObject
+@end
+
+@interface AllocationTest : XCTestCase
+@end
+
+@implementation AllocationTest
+
+- (void) testAllocationLayout
+{
+	NSUInteger sizes[] = { 0, 64 };
+	NSUInteger i, j;
+	for(i=0; i<sizeof(sizes)/sizeof(sizes[0]); i++)
+		{
+		AllocationTestObject *obj = (AllocationTestObject *)
+			NSAllocateObject([AllocationTestObject class], sizes[i], NSDefaultMallocZone());
+		unsigned char *bytes;
+		XCTAssertNotNil(obj, @"allocation failed");
+		if(!obj)
+			return;
+		XCTAssertTrue(object_getClass(obj) == [AllocationTestObject class], @"wrong class");
+		XCTAssertTrue((uintptr_t) obj % __alignof__(double) == 0, @"object alignment");
+		XCTAssertTrue((uintptr_t) &obj->value % __alignof__(obj->value) == 0, @"ivar alignment");
+		XCTAssertEqual(obj->value, 0.0, @"ivar not zeroed");
+		obj->value = 1.25;
+
+		bytes = (unsigned char *) obj + class_getInstanceSize([AllocationTestObject class]);
+		for(j=0; j<sizes[i]; j++)
+			XCTAssertEqual(bytes[j], (unsigned char) 0, @"extra bytes not zeroed");
+		memset(bytes, 0xa5, sizes[i]);
+		XCTAssertEqual(obj->value, 1.25, @"extra bytes overlap ivar");
+		XCTAssertEqual([obj retainCount], (NSUInteger) 1, @"initial retain count");
+		[obj retain];
+		XCTAssertEqual([obj retainCount], (NSUInteger) 2, @"after retain");
+		[obj release];
+		XCTAssertEqual([obj retainCount], (NSUInteger) 1, @"after release");
+		[obj release];
+		}
+}
+
+@end
+#endif
+
 @interface FunctionsTest : XCTestCase {
 	
 }
