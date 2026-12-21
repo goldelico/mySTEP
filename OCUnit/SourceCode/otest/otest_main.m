@@ -32,14 +32,14 @@
 
 int main (int argc, const char *argv[])
 {
+    int status;
     NSAutoreleasePool * pool = [[NSAutoreleasePool alloc] init];
 #ifdef __mySTEP__
 	extern BOOL __printLog;
 //	__printLog=YES;	// enable NSLog
 	fprintf(stderr, "otest main: %s\n", __FUNCTION__);
 #endif
-    [SenTestTool run];
+    status = [SenTestTool run];
     [pool release];
-    exit(0);
-    return 0;
+    return status;
 }

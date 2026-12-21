@@ -30,6 +30,7 @@
 // This notice may not be removed from this file.
 
 #import "SenTestTool.h"
+#include <stdlib.h>
 
 
 static NSString *SenTestedUnitPath = @"SenTestedUnitPath";
@@ -114,13 +115,17 @@ static NSString *SenTestDefaultScope = @"Self";
 #endif
         if (testProbeClass != nil) {
             [testProbeClass performSelector:@selector(runTests:) withObject:nil];
+            NSLog(@"SenTestProbe returned without exiting");
+        }
+        else {
+            NSLog(@"Test bundle loaded without SenTestProbe");
         }
     }
     return result;
 }
 
 
-- (void) launchTaskFromPath:(NSString *) aPath bundle:(NSBundle *) aBundle
+- (int) launchTaskFromPath:(NSString *) aPath bundle:(NSBundle *) aBundle
 {
     NSString *testedUnitPath;
     NSString *launchPath;
@@ -138,12 +143,18 @@ static NSString *SenTestDefaultScope = @"Self";
         launchPath = aPath;
     }
     [arguments setValue:testedUnitPath forArgumentName:SenTestedUnitPath];
-    [[NSTask launchedTaskWithLaunchPath:launchPath arguments:arguments] waitUntilExit];
+    NSTask *task = [NSTask launchedTaskWithLaunchPath:launchPath arguments:arguments];
+    if (task == nil) {
+        return EXIT_FAILURE;
+    }
+    [task waitUntilExit];
+    return [task terminationStatus];
 }
 
 
-- (void) run
+- (int) run
 {
+    volatile int status = EXIT_FAILURE;
     NS_DURING
         if ([[[NSProcessInfo processInfo] arguments] count] < 2) {
             [NSException raise:NSInvalidArgumentException format:@"Missing arguments"]; 
@@ -153,23 +164,25 @@ static NSString *SenTestDefaultScope = @"Self";
             NSBundle *bundle = [self bundleWithPath:path];
             if (bundle != nil) {
                 if (![self runTestFromBundle:bundle]) {
-                    [self launchTaskFromPath:path bundle:bundle];
+                    status = [self launchTaskFromPath:path bundle:bundle];
                 }
             }
             else {
-                [self launchTaskFromPath:path bundle:nil];
+                status = [self launchTaskFromPath:path bundle:nil];
             }
         }
             
     NS_HANDLER
+        status = EXIT_FAILURE;
         [self showUsage];
         NSLog (@"%@", localException);
     NS_ENDHANDLER
+    return status;
 }
 
 
-+ (void) run
++ (int) run
 {
-   [[self sharedInstance] run];
+    return [[self sharedInstance] run];
 }
 @end

@@ -33,5 +33,5 @@
 {
 }
 
-+ (void) run;
++ (int) run;
 @end
