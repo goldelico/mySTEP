@@ -441,6 +441,12 @@ struct managed_thread_test
 	pthread_mutex_t lock;
 	pthread_cond_t condition;
 	BOOL done;
+	BOOL checkOwnership;
+	BOOL started;
+	BOOL proceed;
+	BOOL ownershipStable;
+	NSUInteger targetDeallocations;
+	NSUInteger argumentDeallocations;
 };
 
 static void managedThreadFinished(void *arg)
@@ -452,21 +458,78 @@ static void managedThreadFinished(void *arg)
 	pthread_mutex_unlock(&test->lock);
 }
 
+// Caller must hold test->lock. Fail fast rather than return while a
+// detached worker could still use the stack.
+static void waitManagedThreadFlag(struct managed_thread_test *test, BOOL *flag)
+{
+	struct timeval now;
+	struct timespec deadline;
+	gettimeofday(&now, NULL);
+	deadline.tv_sec = now.tv_sec + 10;
+	deadline.tv_nsec = now.tv_usec * 1000;
+	while(!*flag)
+		{
+		int rc = pthread_cond_timedwait(&test->condition, &test->lock, &deadline);
+		if(rc != 0 && !*flag)
+			{
+			fprintf(stderr, "managed thread wait failed: %d\n", rc);
+			abort();
+			}
+		}
+}
+
 @interface ManagedThreadTestTarget : NSObject
 {
 @public
 	struct managed_thread_test *test;
+	BOOL isArgument;
 }
-- (void) run:(id)unused;
+- (void) run:(id)argument;
 @end
 
 @implementation ManagedThreadTestTarget
 
-- (void) run:(id)unused
+- (void) run:(id)argument
 {
-	if(pthread_setspecific(test->key, test) != 0)
+	struct managed_thread_test *context = test;
+	if(pthread_setspecific(context->key, context) != 0)
 		abort();
-	nativeThreadTest(&test->native);
+	if(context->checkOwnership)
+		{
+		ManagedThreadTestTarget *arg = argument;
+		pthread_mutex_lock(&context->lock);
+		context->started = YES;
+		pthread_cond_signal(&context->condition);
+		waitManagedThreadFlag(context, &context->proceed);
+		pthread_mutex_unlock(&context->lock);
+		if(test != context || !arg || arg->test != context || !arg->isArgument)
+			context->ownershipStable = NO;
+		}
+	nativeThreadTest(&context->native);
+	if(context->checkOwnership)
+		{
+		// On normal return also exercise launch-object cleanup with
+		// no active pool left. Explicit exit takes the other path.
+		NSThread *thread = context->native.thread;
+		while(thread->_autorelease_vars.current_pool)
+			[thread->_autorelease_vars.current_pool release];
+		}
+}
+
+- (void) dealloc
+{
+	if(test->checkOwnership)
+		{
+		if([NSThread currentThread] != test->native.thread)
+			test->ownershipStable = NO;
+		if(isArgument)
+			test->argumentDeallocations++;
+		else
+			test->targetDeallocations++;
+		// Deallocation must have a usable pool even during thread exit.
+		[[NSObject new] autorelease];
+		}
+	[super dealloc];
 }
 
 @end
@@ -527,10 +590,6 @@ static void managedThreadFinished(void *arg)
 		{
 		struct managed_thread_test test = { 0 };
 		ManagedThreadTestTarget *target = [ManagedThreadTestTarget new];
-		struct timeval now;
-		struct timespec deadline;
-		int rc;
-
 		test.native.exitMode = pass ? ExitWithNSThread : ReturnFromThread;
 		if(pthread_key_create(&test.key, managedThreadFinished) != 0 ||
 			pthread_mutex_init(&test.lock, NULL) != 0 ||
@@ -540,19 +599,8 @@ static void managedThreadFinished(void *arg)
 		target->test = &test;
 		[NSThread detachNewThreadSelector:@selector(run:) toTarget:target withObject:nil];
 
-		gettimeofday(&now, NULL);
-		deadline.tv_sec = now.tv_sec + 10;
-		deadline.tv_nsec = now.tv_usec * 1000;
 		pthread_mutex_lock(&test.lock);
-		while(!test.done)
-			{
-			rc = pthread_cond_timedwait(&test.condition, &test.lock, &deadline);
-			if(rc != 0 && !test.done)
-				{
-				fprintf(stderr, "managed thread did not finish: %d\n", rc);
-				abort(); // the detached worker may still use the stack
-				}
-			}
+		waitManagedThreadFlag(&test, &test.done);
 		pthread_mutex_unlock(&test.lock);
 
 		pthread_key_delete(test.key);
@@ -560,6 +608,64 @@ static void managedThreadFinished(void *arg)
 		pthread_mutex_destroy(&test.lock);
 		[self verifyThreadTest:&test.native mainThread:mainThread pool:mainPool];
 		[target release];
+		}
+}
+
+
+- (void) testDetachedThreadOwnership
+{
+	NSThread *mainThread = [NSThread currentThread];
+	NSAutoreleasePool *mainPool = mainThread->_autorelease_vars.current_pool;
+	unsigned pass;
+	for(pass=0; pass<2; pass++)
+		{
+		struct managed_thread_test test = { 0 };
+		ManagedThreadTestTarget *target = [ManagedThreadTestTarget new];
+		ManagedThreadTestTarget *argument = [ManagedThreadTestTarget new];
+		BOOL targetRetained, argumentRetained;
+
+		test.native.exitMode = pass ? ExitWithNSThread : ReturnFromThread;
+		test.checkOwnership = YES;
+		test.ownershipStable = YES;
+		if(pthread_key_create(&test.key, managedThreadFinished) != 0 ||
+			pthread_mutex_init(&test.lock, NULL) != 0 ||
+			pthread_cond_init(&test.condition, NULL) != 0)
+			abort();
+
+		target->test = argument->test = &test;
+		argument->isArgument = YES;
+		[NSThread detachNewThreadSelector:@selector(run:) toTarget:target withObject:argument];
+
+		pthread_mutex_lock(&test.lock);
+		waitManagedThreadFlag(&test, &test.started);
+		targetRetained = [target retainCount] > 1;
+		argumentRetained = [argument retainCount] > 1;
+		// Keep the caller's references on an unfixed implementation
+		// so that the test fails without dereferencing freed objects.
+		if(targetRetained && argumentRetained)
+			{
+			[target release];
+			[argument release];
+			target = argument = nil;
+			}
+		test.proceed = YES;
+		pthread_cond_signal(&test.condition);
+		waitManagedThreadFlag(&test, &test.done);
+		pthread_mutex_unlock(&test.lock);
+
+		pthread_key_delete(test.key);
+		pthread_cond_destroy(&test.condition);
+		pthread_mutex_destroy(&test.lock);
+		XCTAssertTrue(targetRetained, @"thread did not retain its target");
+		XCTAssertTrue(argumentRetained, @"thread did not retain its argument");
+		XCTAssertTrue(test.ownershipStable, @"launch object used the wrong thread");
+		XCTAssertEqual(test.targetDeallocations, (NSUInteger) 1,
+			@"target must be released at thread exit");
+		XCTAssertEqual(test.argumentDeallocations, (NSUInteger) 1,
+			@"argument must be released at thread exit");
+		[target release];
+		[argument release];
+		[self verifyThreadTest:&test.native mainThread:mainThread pool:mainPool];
 		}
 }
 

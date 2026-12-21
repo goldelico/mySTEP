@@ -41,6 +41,8 @@ struct thread_state
 	NSThread *thread;
 	BOOL runtimeManaged;
 	NSThread *launcher;
+	id target;
+	id argument;
 };
 
 static pthread_key_t threadKey;
@@ -62,6 +64,12 @@ static void destroyThreadState(void *data)
 	// POSIX clears the key before invoking its destructor. Pool and
 	// dictionary cleanup may themselves call currentThread.
 	setThreadState(state);
+	// The target and argument may autorelease objects in dealloc.
+	if((state->target || state->argument) &&
+		!state->thread->_autorelease_vars.current_pool)
+		[NSAutoreleasePool new];
+	[state->target release];
+	[state->argument release];
 	[state->launcher release];
 	[state->thread _finishThread];
 	[state->thread release];
@@ -117,10 +125,14 @@ NSThread *__NSCurrentThread(void)
 	else
 		state->launcher = self; // a runtime hook already adopted this thread
 	state->runtimeManaged = YES;
+	// Transfer the retained launch references to the TLS cleanup path.
+	state->target = _target;
+	_target = nil;
+	state->argument = anArgument;
 	[NSAutoreleasePool new];
 #ifndef __APPLE__
-	if ((imp = (id(*)(id, SEL, id))objc_msg_lookup(_target, _selector)))
-		(*imp)(_target, _selector, anArgument);
+	if ((imp = (id(*)(id, SEL, id))objc_msg_lookup(state->target, _selector)))
+		(*imp)(state->target, _selector, state->argument);
 	else
 #endif
 		NSLog(@"Unable to call thread detach method"); // FIX ME exception
@@ -135,7 +147,8 @@ NSThread *__NSCurrentThread(void)
 {										 				// detach the thread
 	NSThread *t = [NSThread new];
 
-	t->_target = aTarget;
+	t->_target = [aTarget retain];
+	anArgument = [anArgument retain];
 	t->_selector = aSelector;
 										// Post note if this is first thread
 	if (!__hasEverBeenMultiThreaded)	// Won't work properly if threads are
@@ -146,7 +159,13 @@ NSThread *__NSCurrentThread(void)
 		}
 
 	if (objc_thread_detach(@selector(_gsThreadDetach:), t, anArgument) == NULL)
-		NSLog(@"Unable to detach thread (unknown error)");	// FIX ME exception
+		{
+		[t->_target release];
+		t->_target = nil;
+		[anArgument release];
+		[t release];
+		NSLog(@"Unable to detach thread (unknown error)"); // FIX ME exception
+		}
 }
 
 + (void) sleepUntilDate:(NSDate*)date
