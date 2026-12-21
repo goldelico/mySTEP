@@ -13,6 +13,8 @@
 #endif
 
 #ifdef __mySTEP__
+#include <pthread.h>
+
 @interface AllocationTestObject : NSObject
 {
 @public
@@ -35,6 +37,46 @@
 
 @interface AllocationTest : XCTestCase
 @end
+
+// Exercise the shared reference count without NSThread or autorelease pools.
+enum { RefCountWorkers = 4, RefCountIterations = 100000 };
+
+static void *incrementRefCounts(void *arg)
+{
+	unsigned i;
+	for(i=0; i<RefCountIterations; i++)
+		NSIncrementExtraRefCount((id) arg);
+	return NULL;
+}
+
+static void *decrementRefCounts(void *arg)
+{
+	unsigned i;
+	for(i=0; i<RefCountIterations; i++)
+		if(NSDecrementExtraRefCountWasZero((id) arg))
+			return (void *) 1;
+	return NULL;
+}
+
+static BOOL runRefCountWorkers(id obj, void *(*worker)(void *))
+{
+	pthread_t workers[RefCountWorkers];
+	unsigned started, i;
+	BOOL ok;
+	for(started=0; started<RefCountWorkers; started++)
+		if(pthread_create(&workers[started], NULL, worker, obj) != 0)
+			break;
+	ok = started == RefCountWorkers;
+	for(i=0; i<started; i++)
+		{
+		void *result;
+		if(pthread_join(workers[i], &result) != 0)
+			abort(); // cannot safely reclaim the test object while threads run
+		if(result)
+			ok = NO;
+		}
+	return ok;
+}
 
 @implementation AllocationTest
 
@@ -195,6 +237,35 @@
 	XCTAssertEqual(afterRelease, before, @"release count");
 	XCTAssertTrue(failed == nil, @"overflow allocation must fail");
 	XCTAssertEqual(afterOverflow, before, @"rejected allocation count");
+}
+
+
+- (void) testConcurrentRefCounts
+{
+	id obj = [AllocationTestObject new];
+	NSUInteger expected = RefCountWorkers * RefCountIterations;
+	NSUInteger increased, remaining;
+	BOOL incremented, decremented = NO;
+	XCTAssertNotNil(obj, @"allocation failed");
+	if(!obj)
+		return;
+
+	// Keep the initial reference in the main thread.
+	incremented = runRefCountWorkers(obj, incrementRefCounts);
+	increased = NSGetExtraRefCount(obj);
+	if(incremented && increased == expected)
+		decremented = runRefCountWorkers(obj, decrementRefCounts);
+	remaining = NSGetExtraRefCount(obj);
+
+	if(remaining == 0)
+		[obj release];
+	else
+		NSDeallocateObject(obj); // test object has no owned ivars
+
+	XCTAssertTrue(incremented, @"increment workers failed");
+	XCTAssertEqual(increased, expected, @"lost increments");
+	XCTAssertTrue(decremented, @"decrement workers failed or released the last reference");
+	XCTAssertEqual(remaining, (NSUInteger) 0, @"lost decrements");
 }
 
 @end

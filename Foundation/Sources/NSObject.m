@@ -136,9 +136,31 @@ NSObject *NSCopyObject(NSObject *obj, NSUInteger extraBytes, NSZone *zone)
 	return newobject;
 }
 
+// NSUInteger is unsigned long on LP64, unsigned int otherwise.
+// Prefer native atomics; do not introduce a dependency on libatomic.
+#if (__LP64__ && __GCC_ATOMIC_LONG_LOCK_FREE == 2) || (!__LP64__ && __GCC_ATOMIC_INT_LOCK_FREE == 2)
+#define REFCOUNT_ATOMIC 1
+#elif (__LP64__ && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_8)) || (!__LP64__ && defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4))
+#define REFCOUNT_SYNC 1
+#else
+#include <pthread.h>
+static pthread_mutex_t refCountLock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 NSUInteger NSGetExtraRefCount(id anObject)
 {
-	return ((_object_layout)(anObject))[-1].retained;
+	NSUInteger *count = &((_object_layout) anObject)[-1].retained;
+#if defined(REFCOUNT_ATOMIC)
+	return __atomic_load_n(count, __ATOMIC_RELAXED);
+#elif defined(REFCOUNT_SYNC)
+	return __sync_val_compare_and_swap(count, 0, 0);
+#else
+	NSUInteger result;
+	pthread_mutex_lock(&refCountLock);
+	result = *count;
+	pthread_mutex_unlock(&refCountLock);
+	return result;
+#endif
 }
 
 NSUInteger _NSGetRetainCount(id anObject)
@@ -146,14 +168,35 @@ NSUInteger _NSGetRetainCount(id anObject)
 	return NSGetExtraRefCount(anObject)+1;
 }
 
-BOOL													// Increment, decrement
-NSDecrementExtraRefCountWasZero(id anObject) 			// reference count
+BOOL NSDecrementExtraRefCountWasZero(id anObject)
 {
-	return (((_object_layout)(anObject))[-1].retained-- == 0 ? YES : NO);
+	NSUInteger *count = &((_object_layout) anObject)[-1].retained;
+#if defined(REFCOUNT_ATOMIC)
+	return __atomic_fetch_sub(count, 1, __ATOMIC_ACQ_REL) == 0;
+#elif defined(REFCOUNT_SYNC)
+	return __sync_fetch_and_sub(count, 1) == 0;
+#else
+	BOOL wasZero;
+	pthread_mutex_lock(&refCountLock);
+	wasZero = (*count)-- == 0;
+	pthread_mutex_unlock(&refCountLock);
+	return wasZero;
+#endif
 }
 
-void
-NSIncrementExtraRefCount(id anObject)	{ ((_object_layout)(anObject))[-1].retained++; }
+void NSIncrementExtraRefCount(id anObject)
+{
+	NSUInteger *count = &((_object_layout) anObject)[-1].retained;
+#if defined(REFCOUNT_ATOMIC)
+	__atomic_fetch_add(count, 1, __ATOMIC_RELAXED);
+#elif defined(REFCOUNT_SYNC)
+	__sync_fetch_and_add(count, 1);
+#else
+	pthread_mutex_lock(&refCountLock);
+	(*count)++;
+	pthread_mutex_unlock(&refCountLock);
+#endif
+}
 
 OBJC_ROOT_CLASS
 @interface _NSZombie	// internal root class which does not recognize any method
