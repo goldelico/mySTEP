@@ -86,7 +86,7 @@ NSString *SenTestScopeSelf = @"Self";
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSBundle *mainBundle = [NSBundle mainBundle];
 
-    if (mainBundle != nil && (![[[NSProcessInfo processInfo] processName] isEqualToString: @"otest"])) {
+    if (mainBundle != nil && (![[[NSProcessInfo processInfo] processName] hasPrefix: @"otest"])) {
         result = [[NSFileManager defaultManager] fileExistsAtPathOrLink: [[mainBundle bundlePath] stringByAppendingPathComponent: [[NSProcessInfo processInfo] processName]]];
     }
     [pool release];
@@ -187,7 +187,7 @@ NSString *SenTestScopeSelf = @"Self";
             [self performSelector:@selector(runTests:) withObject:nil afterDelay:0.0];
             [pool release];
         }
-        else if (![[[NSProcessInfo processInfo] processName] isEqualToString: @"otest"]) {
+        else if (![[[NSProcessInfo processInfo] processName] hasPrefix: @"otest"]) {
 #ifndef WIN32
             [self runTests:nil];
             // hangs on Windows. otest loads tests differently.
