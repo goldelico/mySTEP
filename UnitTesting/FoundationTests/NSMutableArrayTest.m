@@ -145,4 +145,49 @@
 
 @end
 
+@interface ArrayRangeTest : XCTestCase
+@end
+
+@implementation ArrayRangeTest
+
+- (void) testGetObjectsRange
+{
+	NSArray *array = [NSArray arrayWithObjects: @"a", @"b", @"c", nil];
+	id objects[2] = { nil, nil };
+	[array getObjects:objects range:NSMakeRange(1, 2)];
+	XCTAssertEqualObjects(objects[0], @"b", @"first object");
+	XCTAssertEqualObjects(objects[1], @"c", @"second object");
+	[array getObjects:objects range:NSMakeRange(3, 0)];
+	XCTAssertThrowsSpecificNamed([array getObjects:objects range:NSMakeRange(3, 1)],
+		NSException, NSRangeException, @"range beyond end");
+	XCTAssertThrowsSpecificNamed([array getObjects:objects range:NSMakeRange(4, 0)],
+		NSException, NSRangeException, @"location beyond end");
+}
+
+- (void) testSubarrayRange
+{
+	NSArray *array = [NSArray arrayWithObjects: @"a", @"b", @"c", nil];
+	NSArray *tail = [NSArray arrayWithObjects: @"b", @"c", nil];
+	XCTAssertEqualObjects([array subarrayWithRange:NSMakeRange(1, 2)], tail,
+		@"ordinary subarray");
+	XCTAssertEqualObjects([array subarrayWithRange:NSMakeRange(1, (NSUInteger) -1)],
+		tail, @"preserve range clipping without adding location and length");
+	XCTAssertEqual([[array subarrayWithRange:NSMakeRange(0, 0)] count],
+		(NSUInteger) 0, @"empty range");
+	XCTAssertEqual([[array subarrayWithRange:NSMakeRange(3, 0)] count],
+		(NSUInteger) 0, @"empty range at end");
+}
+
+- (void) testReplaceRange
+{
+	NSArray *original = [NSArray arrayWithObjects: @"a", @"b", @"c", nil];
+	NSMutableArray *array = [NSMutableArray arrayWithArray:original];
+	XCTAssertThrowsSpecificNamed([array replaceObjectsInRange:NSMakeRange(1, (NSUInteger) -1)
+		withObjectsFromArray:[NSArray array]], NSException, NSRangeException,
+		@"invalid replacement range");
+	XCTAssertEqualObjects(array, original, @"invalid range must leave array unchanged");
+}
+
+@end
+
 #endif

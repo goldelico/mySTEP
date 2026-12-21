@@ -476,7 +476,7 @@ static const NSUInteger maxArrayCapacity = (NSUInteger) -1 / sizeof(id);
 
 - (void) getObjects:(id*)aBuffer range:(NSRange)r
 {
-	if (NSMaxRange(r) > _count)
+	if (r.location > _count || r.length > _count - r.location)
 		[NSException raise: NSRangeException format: @"getObjects: Range out of bounds"];
 	memcpy(aBuffer, _contents + r.location, r.length * sizeof(id*));
 }
@@ -665,16 +665,11 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 
 - (NSArray*) subarrayWithRange:(NSRange)range
 {
-	NSUInteger c = _count - 1;					// If array is empty or start is
-	NSUInteger i = range.location, j;				// beyond end of array then return
-												// an empty array
-	if ((_count == 0) || (range.location > c))
+	if (range.location >= _count)
 		return [NSArray array];
 
-	j = NSMaxRange(range);							// Check if length extends
-	j = (j > c) ? c : j - 1;						// beyond end of array
-
-	return [NSArray arrayWithObjects: _contents+i count: j-i+1];
+	return [NSArray arrayWithObjects: _contents+range.location
+							 count: MIN(range.length, _count - range.location)];
 }
 
 - (NSEnumerator*) objectEnumerator
@@ -1003,7 +998,8 @@ static NSInteger compare_function(id elem1, id elem2, void* comparator)
 {
 	NSEnumerator *e;
 	id o;
-	if ([self count] < NSMaxRange(aRange))
+	NSUInteger count = [self count];
+	if (aRange.location > count || aRange.length > count - aRange.location)
 		[NSException raise: NSRangeException
 					format: @"replaceObjectsInRange: Replacing objects beyond end of array."];
 	e = [anArray reverseObjectEnumerator];
