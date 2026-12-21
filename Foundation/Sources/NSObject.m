@@ -52,7 +52,9 @@ typedef struct	// Define a structure to hold data locally before the start of ea
 #ifdef ALIGN
 #undef ALIGN
 #endif
-#define	ALIGN __alignof__(double)
+// Preserve the existing double alignment, but allow wider long double alignment.
+#define	ALIGN (__alignof__(long double) > __alignof__(double) ? \
+			__alignof__(long double) : __alignof__(double))
 
 // Now do the REAL version - using the other version to determine what padding if any is required to get the alignment of the structure correct.
 

@@ -23,6 +23,16 @@
 @implementation AllocationTestObject
 @end
 
+@interface AllocationLongDoubleTestObject : NSObject
+{
+@public
+	long double value;
+}
+@end
+
+@implementation AllocationLongDoubleTestObject
+@end
+
 @interface AllocationTest : XCTestCase
 @end
 
@@ -108,6 +118,51 @@
 	XCTAssertTrue(NSCopyObject(obj, (NSUInteger) -1, NSDefaultMallocZone()) == nil,
 		@"copy allocation overflow");
 	[obj release];
+	[obj release];
+}
+
+
+- (void) testLongDoubleAlignment
+{
+	Class aClass = [AllocationLongDoubleTestObject class];
+	id raw = NSAllocateObject(aClass, 0, NSDefaultMallocZone());
+	AllocationLongDoubleTestObject *obj, *copy;
+	id rawCopy;
+	BOOL aligned;
+	XCTAssertNotNil(raw, @"allocation failed");
+	if(!raw)
+		return;
+	aligned = (uintptr_t) raw % __alignof__(long double) == 0;
+	XCTAssertTrue(aligned, @"object is not aligned for long double");
+	if(!aligned)
+		{
+		[raw release];
+		return;
+		}
+	obj = raw;
+	aligned = (uintptr_t) &obj->value % __alignof__(obj->value) == 0;
+	XCTAssertTrue(aligned, @"long double ivar is not aligned");
+	if(!aligned)
+		{
+		[obj release];
+		return;
+		}
+	XCTAssertTrue(obj->value == 0.0L, @"ivar not zeroed");
+	obj->value = 1.25L;
+
+	rawCopy = NSCopyObject(obj, 0, NSDefaultMallocZone());
+	XCTAssertNotNil(rawCopy, @"copy failed");
+	if(rawCopy)
+		{
+		aligned = (uintptr_t) rawCopy % __alignof__(long double) == 0;
+		XCTAssertTrue(aligned, @"copy is not aligned for long double");
+		if(aligned)
+			{
+			copy = rawCopy;
+			XCTAssertTrue(copy->value == 1.25L, @"long double not copied");
+			}
+		[rawCopy release];
+		}
 	[obj release];
 }
 
